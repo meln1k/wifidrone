@@ -18,10 +18,9 @@ pub struct Osd {
     pub rows: i32,
     /// Character code, + 256 for the second font page; 0 = empty.
     pub cell: [[u16; Osd::COLS]; Osd::ROWS],
-    pub have_status: bool,
-    /// The status packet: video format, FC name (4), counter, 0x80 + temperature level, font, 0, camera id, fc lock,
-    /// ratio (0xaa = 4:3), firmware version (3).
-    pub status: [u8; 15],
+    /// The last status packet, once one came: video format, FC name (4), counter, 0x80 + temperature level, font, 0,
+    /// camera id, fc lock, ratio (0xaa = 4:3), firmware version (3).
+    pub status: Option<[u8; 15]>,
     /// Status packets in a row whose video format byte was the same, since a reset.
     pub status_repeats: u32,
     /// Packets with both checksums right; headers that failed.
@@ -42,8 +41,7 @@ impl Default for Osd {
             cols: 0,
             rows: 0,
             cell: [[0; Osd::COLS]; Osd::ROWS],
-            have_status: false,
-            status: [0; 15],
+            status: None,
             status_repeats: 0,
             packets: 0,
             bad: 0,
@@ -347,14 +345,13 @@ impl DataLink {
         let n = d.len();
         let o = &mut self.osd;
         if ty == 0xFF {
-            if n == 15 {
-                o.status_repeats = if o.have_status && o.status[0] == d[0] {
+            if let Ok(d) = <[u8; 15]>::try_from(d) {
+                o.status_repeats = if o.status.is_some_and(|s| s[0] == d[0]) {
                     (o.status_repeats + 1).min(1000)
                 } else {
                     1
                 };
-                o.status.copy_from_slice(d);
-                o.have_status = true;
+                o.status = Some(d);
             }
             return;
         }

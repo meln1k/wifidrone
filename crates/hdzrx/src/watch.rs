@@ -119,10 +119,10 @@ impl Status {
     }
     /// The flight controller's name ("BTFL"), from the VTX's status packet.
     pub fn fc(&self) -> String {
-        if !self.osd.have_status {
+        let Some(status) = self.osd.status else {
             return String::new();
-        }
-        self.osd.status[1..5]
+        };
+        status[1..5]
             .iter()
             .filter(|c| c.is_ascii_graphic())
             .map(|&c| c as char)

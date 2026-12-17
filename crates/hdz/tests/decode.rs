@@ -136,7 +136,7 @@ fn the_modes_the_status_tells() {
             "{}",
             m.name
         );
-        assert!(r.link.have_status && r.link.status[0] == vtx_byte(m));
+        assert!(r.link.status.is_some_and(|s| s[0] == vtx_byte(m)));
         if m.band == Band::Narrow {
             continue;
         }
@@ -465,8 +465,7 @@ fn a_vtx_that_says_a_mode_not_decoded() {
     );
     show("status 720p60", &said);
     assert!(
-        said.link.have_status
-            && said.link.status[0] == 0xAA
+        said.link.status.is_some_and(|s| s[0] == 0xAA)
             && said.link.packets >= 50
             && said.link.bad == 0
     );
@@ -481,7 +480,7 @@ fn a_vtx_that_says_a_mode_not_decoded() {
         None,
     );
     show("status 1080p24", &kept);
-    assert!(kept.link.have_status && kept.link.status[0] == 0xBB && kept.link.bad == 0);
+    assert!(kept.link.status.is_some_and(|s| s[0] == 0xBB) && kept.link.bad == 0);
     assert!(kept.st.locked && *kept.st.mode == K720P60);
     assert!(kept.frames <= 2);
     assert!(kept.st.held >= 25 && kept.st.frames == kept.frames as u64 + kept.st.held);
@@ -497,7 +496,7 @@ fn the_osd_arrives() {
     };
     let r = decode(o, 0.3, Ants::A, None);
     show("osd", &r);
-    assert!(r.link.have_status && r.link.bad == 0);
+    assert!(r.link.status.is_some() && r.link.bad == 0);
     assert!(r.link.cols > 0 && r.link.rows > 0);
     assert_eq!(r.link.cell[0][0], 0x41 + 256);
 }

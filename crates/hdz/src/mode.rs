@@ -591,18 +591,13 @@ pub fn status_mode(code: u8) -> Option<&'static StatusMode> {
 /// The mode the VTX says it is in, when that is one the decoder does not take: then the front end gives none of its
 /// frames. None otherwise.
 pub fn undecoded_mode(link: &Osd) -> Option<&'static StatusMode> {
-    if !link.have_status {
-        return None;
-    }
-    status_mode(link.status[0]).filter(|m| !decoder_takes(m.name))
+    status_mode(link.status?[0]).filter(|m| !decoder_takes(m.name))
 }
 /// The decoder's mode the VTX says it is in, once two status packets in a row have said it, if it is of a front end
 /// of the band.
 pub fn told_mode(link: &Osd, band: Band) -> Option<&'static Mode> {
-    if !link.have_status || link.status_repeats < 2 {
-        return None;
-    }
-    let said = status_mode(link.status[0])?;
+    let status = link.status.filter(|_| link.status_repeats >= 2)?;
+    let said = status_mode(status[0])?;
     MODES
         .iter()
         .copied()
@@ -611,12 +606,11 @@ pub fn told_mode(link: &Osd, band: Band) -> Option<&'static Mode> {
 /// The shape the goggles would show a picture of the mode m at: Standard (4:3) or Wide (16:9); None while not known.
 pub fn picture_aspect(m: &Mode, link: &Osd) -> Option<Aspect> {
     let mut a = m.shown;
-    if a == Aspect::Camera && link.have_status {
-        if link.status[11] == 0xAA {
-            a = Aspect::Standard;
-        }
-        if link.status[11] == 0x55 {
-            a = Aspect::Wide;
+    if a == Aspect::Camera {
+        match link.status.map(|s| s[11]) {
+            Some(0xAA) => a = Aspect::Standard,
+            Some(0x55) => a = Aspect::Wide,
+            _ => {}
         }
     }
     (a != Aspect::Camera).then_some(a)

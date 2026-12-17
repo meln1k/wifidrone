@@ -28,7 +28,7 @@ struct Args {
     bench: bool,
     osd: bool,
     select: bool,
-    hide: f32,
+    hide: Option<f32>,
     hide_colour: f32,
 }
 
@@ -252,15 +252,13 @@ fn replay(a: &Args) {
     if a.osd {
         let o = dec.osd();
         write!(to, "link packets {} bad {} status", o.packets, o.bad).unwrap();
-        if o.have_status {
-            for v in o.status {
-                write!(to, " {v:02x}").unwrap();
-            }
+        for v in o.status.iter().flatten() {
+            write!(to, " {v:02x}").unwrap();
         }
         writeln!(
             to,
             "{} osd {} x {}",
-            if o.have_status { "" } else { " none" },
+            if o.status.is_some() { "" } else { " none" },
             o.cols,
             o.rows
         )
@@ -390,7 +388,7 @@ fn main() {
         bench: false,
         osd: false,
         select: false,
-        hide: hdz::blocks::HIDE_LIMIT,
+        hide: Some(hdz::blocks::HIDE_LIMIT),
         hide_colour: hdz::blocks::HIDE_COLOUR,
     };
     let mut i = 2;
@@ -408,7 +406,7 @@ fn main() {
             "--avg" => (a.avg, i) = (num(i + 1) as i32, i + 1),
             "--snr" => (a.snr, i) = (Some(num(i + 1)), i + 1),
             "--chunk" => (a.chunk, i) = ((num(i + 1) as usize).max(1), i + 1),
-            "--hide" => (a.hide, i) = (num(i + 1).max(0.0) as f32, i + 1),
+            "--hide" => (a.hide, i) = (Some(num(i + 1) as f32).filter(|&h| h > 0.0), i + 1),
             "--hide-colour" => (a.hide_colour, i) = (num(i + 1).max(0.0) as f32, i + 1),
             "--band" => {
                 a.band = Some(match num(i + 1) as i32 {

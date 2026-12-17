@@ -326,7 +326,7 @@ fn hiding_leaves_a_clean_picture() {
         });
         let mut hiding = Decoder::new(DecoderOptions {
             offset_hz: 1e6,
-            hide: HIDE_LIMIT,
+            hide: Some(HIDE_LIMIT),
             ..Default::default()
         });
         let (mut f0, mut f1): (Vec<Vec<u8>>, Vec<Vec<u8>>) = (Vec::new(), Vec::new());

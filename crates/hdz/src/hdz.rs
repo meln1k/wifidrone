@@ -16,8 +16,8 @@ pub struct DecoderOptions {
     /// Two: push takes the second antenna's samples too (`FrontEnd`).
     pub antennas: Antennas,
     pub band: Band,
-    /// Blocks received badly shown as they were before (`blocks::Hide`: its limit); 0: none.
-    pub hide: f32,
+    /// Blocks received badly shown as they were before (`blocks::Hide`: its limit); None: not.
+    pub hide: Option<f32>,
     /// ... and a colour block by itself.
     pub hide_colour: f32,
 }
@@ -29,7 +29,7 @@ impl Default for DecoderOptions {
             avg_cycles: 8,
             antennas: Antennas::One,
             band: Band::Wide,
-            hide: 0.0,
+            hide: None,
             hide_colour: HIDE_COLOUR,
         }
     }
@@ -38,8 +38,8 @@ impl Default for DecoderOptions {
 pub struct Decoder {
     fe: FrontEnd,
     rgbx: Vec<u8>,
-    hidden: Option<HideState>,
-    hide: f32,
+    /// What is hidden, and the limit, when hiding.
+    hidden: Option<(HideState, f32)>,
     hide_colour: f32,
     prof: Profile,
 }
@@ -47,12 +47,11 @@ pub struct Decoder {
 impl Decoder {
     pub fn new(o: DecoderOptions) -> Self {
         let mut fe = FrontEnd::new(o.offset_hz, o.avg_cycles, o.antennas, o.band);
-        fe.set_doubt(o.hide > 0.0);
+        fe.set_doubt(o.hide.is_some());
         Decoder {
             fe,
             rgbx: vec![0; MAX_W * MAX_H * 4],
-            hidden: (o.hide > 0.0).then(HideState::new),
-            hide: o.hide,
+            hidden: o.hide.map(|limit| (HideState::new(), limit)),
             hide_colour: o.hide_colour,
             prof: Profile::default(),
         }
@@ -68,10 +67,12 @@ impl Decoder {
         iq_b: Option<&[i16]>,
     ) {
         let (rgbx, hidden, prof) = (&mut self.rgbx, &mut self.hidden, &mut self.prof);
-        let (hide, hide_colour) = (self.hide, self.hide_colour);
+        let hide_colour = self.hide_colour;
         let mut on_cells = |cells: &[u8], mode: &'static Mode, _| {
             let n = mode.w * mode.h * 4;
-            let mut h = hidden.as_mut().map(|s| s.from(mode, 0, hide, hide_colour));
+            let mut h = hidden
+                .as_mut()
+                .map(|(s, limit)| s.from(mode, 0, *limit, hide_colour));
             decode_frame(mode, cells, &mut rgbx[..n], Some(&mut *prof), h.as_mut());
             on_frame(&rgbx[..n], mode);
         };
