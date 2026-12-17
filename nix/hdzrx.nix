@@ -3,7 +3,6 @@
   rustPlatform,
   pkg-config,
   makeWrapper,
-  libusb1,
   wsdr,
   windowLibs,
 }:
@@ -31,7 +30,9 @@ rustPlatform.buildRustPackage {
     pkg-config
     makeWrapper
   ];
-  buildInputs = [ libusb1 ];
+  # wsdr brings libusb1 (propagated: its wsdr.pc requires libusb-1.0); crates/wsdr's build.rs reads the compile and
+  # link flags from $WSDR_PREFIX/lib/pkgconfig/wsdr.pc. The devShell takes both from here (inputsFrom).
+  buildInputs = [ wsdr ];
   WSDR_PREFIX = "${wsdr}";
 
   # The tests of the whole workspace (the decoder's, the bindings' bank unpacking, the app's) run in checkPhase

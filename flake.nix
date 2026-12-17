@@ -93,20 +93,20 @@
       devShells = forAll (
         pkgs:
         let
-          b = build pkgs;
+          hdzrx = self.packages.${pkgs.stdenv.hostPlatform.system}.hdzrx;
         in
         {
           default = pkgs.mkShell {
+            # the package's inputs: pkg-config, wsdr and the libusb it propagates, cargo, rustc
+            inputsFrom = [ hdzrx ];
             packages = with pkgs; [
               cargo
               rustc
               clippy
               rustfmt
               rust-analyzer
-              pkg-config
-              libusb1
             ];
-            WSDR_PREFIX = "${b.wsdr}";
+            inherit (hdzrx) WSDR_PREFIX;
             RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
             LD_LIBRARY_PATH = lib.makeLibraryPath (windowLibs pkgs);
           };

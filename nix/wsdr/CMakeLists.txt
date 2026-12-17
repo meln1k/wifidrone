@@ -26,6 +26,8 @@ install(DIRECTORY ${DEVOURER_DIR}/examples/common/ DESTINATION ${inc}/devourer/e
 # The flags a consumer compiles with. The DEVOURER_HAVE_* defines are devourer's PUBLIC compile definitions (they
 # change what its headers declare); NDEBUG because logger.h is header-only and takes its compile-time log floor from
 # it, and this build is Release.
+# Only static archives here, so Libs (not Libs.private) has what they need, and `pkg-config --libs wsdr` is the whole
+# link line: --static would also pull libusb's own private -ludev, though libusb is linked as a shared library.
 set(defs "$<TARGET_PROPERTY:wsdrcore,INTERFACE_COMPILE_DEFINITIONS>")
 set(cflags "-std=c++20 -DNDEBUG $<$<BOOL:${defs}>:-D$<JOIN:${defs}, -D>>")
 foreach(d wifi-sdr fw devourer/src devourer/examples/common)
@@ -38,9 +40,8 @@ includedir=${full_inc}
 Name: wsdr
 Description: wifi-sdr receive core (wsdrcore) with devourer, static
 Version: 0
-Requires.private: libusb-1.0
+Requires: libusb-1.0
 Cflags: ${cflags}
-Libs: -L\${libdir} -lwsdrcore -ldevourer
-Libs.private: -lstdc++ -lpthread
+Libs: -L\${libdir} -lwsdrcore -ldevourer -lstdc++ -lpthread
 ")
 install(FILES ${CMAKE_BINARY_DIR}/wsdr.pc DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)

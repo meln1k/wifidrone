@@ -50,7 +50,7 @@ stdenv.mkDerivation {
     printf '#include "receiver.h"\n#include "usbmode.h"\n#include "stream88xx.h"\n#include "stream_cu.h"\nint main() { return wsdr::Receiver::rate_of(1) == 40e6 ? 0 : 1; }\n' > t.cpp
     # (nixpkgs' pkg-config wrapper searches PKG_CONFIG_PATH_<host triple>, not PKG_CONFIG_PATH)
     addToSearchPath ${pcPath} $out/lib/pkgconfig
-    $CXX t.cpp -o t $(pkg-config --cflags --libs --static wsdr)
+    $CXX t.cpp -o t $(pkg-config --cflags --libs wsdr)
     ./t
     runHook postInstallCheck
   '';
