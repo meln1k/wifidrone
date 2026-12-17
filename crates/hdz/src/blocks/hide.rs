@@ -28,16 +28,21 @@ pub const MAX_UNIT_CELLS: usize = 66;
 /// A Hide's arrays begin at the first row `decode_rows` is given (row0): per unit 4 ages (its two luma blocks, Cb,
 /// Cr) and its cells as last shown (`shown`) and as a kept colour block last came (`came`).
 pub struct Hide<'a> {
-    pub age: &'a mut [u8],
-    pub shown: &'a mut [u8],
-    pub came: &'a mut [u8],
-    pub limit: f32,
-    pub colour: f32,
+    pub(super) age: &'a mut [u8],
+    pub(super) shown: &'a mut [u8],
+    pub(super) came: &'a mut [u8],
+    pub(super) limit: f32,
+    pub(super) colour: f32,
     pub(super) units: usize,
     pub(super) cells: usize,
 }
 
 impl<'a> Hide<'a> {
+    /// Per unit, from the first row on, the frames in a row its two luma blocks, Cb and Cr have been kept
+    /// (`HIDE_NOTHING`: no picture before).
+    pub fn ages(&self) -> &[u8] {
+        self.age
+    }
     /// The first `rows` rows' and the rest, for decoding them apart (on two threads).
     pub fn split_at_row(self, rows: usize) -> (Hide<'a>, Hide<'a>) {
         let u = rows * self.units;
@@ -252,4 +257,42 @@ pub(super) fn same_bits(a: &[u8], b: &[u8], n: usize) -> bool {
         d |= a[c] ^ b[c];
     }
     d & CELL_BITS == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mode::{K540P90CROP, K720P60};
+
+    /// The Hide's memory: kept from one picture to the next of the same mode, from the row a strip begins at; none for a
+    /// picture of another mode than the last, or after clear().
+    #[test]
+    fn the_hides_memory() {
+        let mut s = HideState::new();
+        let (m, other) = (&K720P60, &K540P90CROP);
+        let row = m.units * 4;
+        {
+            let h = s.from(m, 0, 30.0, 10.0);
+            assert!(h.limit == 30.0 && h.colour == 10.0);
+            assert!(h.age[..m.rows * row].iter().all(|&a| a == HIDE_NOTHING));
+            h.age[5] = 1;
+            h.age[3 * row + 2] = 2;
+        }
+        {
+            let h3 = s.from(m, 3, HIDE_LIMIT, HIDE_COLOUR);
+            assert_eq!(h3.age[2], 2);
+            assert!(h3.limit == HIDE_LIMIT && h3.colour == HIDE_COLOUR);
+        }
+        assert_eq!(s.from(m, 0, HIDE_LIMIT, HIDE_COLOUR).age[5], 1);
+        assert_eq!(
+            s.from(other, 0, HIDE_LIMIT, HIDE_COLOUR).age[5],
+            HIDE_NOTHING
+        );
+        s.from(other, 0, HIDE_LIMIT, HIDE_COLOUR).age[7] = 1;
+        assert_eq!(s.from(m, 0, HIDE_LIMIT, HIDE_COLOUR).age[7], HIDE_NOTHING);
+        assert_eq!(s.from(m, 0, HIDE_LIMIT, HIDE_COLOUR).age[5], HIDE_NOTHING);
+        s.from(m, 0, HIDE_LIMIT, HIDE_COLOUR).age[7] = 1;
+        s.clear();
+        assert_eq!(s.from(m, 0, HIDE_LIMIT, HIDE_COLOUR).age[7], HIDE_NOTHING);
+    }
 }

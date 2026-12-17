@@ -5,10 +5,9 @@ mod common;
 use common::BANK;
 use hdz::blocks::{
     decode_frame, HideState, HIDE_AGREE, HIDE_COLOUR, HIDE_COLOUR_FRAMES, HIDE_FRAMES, HIDE_LIMIT,
-    HIDE_NOTHING,
 };
 use hdz::doubt::{LEVEL_DOUBT, LEVEL_DOUBT_CARRIER, SIGN_DOUBT, SIGN_DOUBT_CARRIER};
-use hdz::mode::{K540P90CROP, K720P60, MODES};
+use hdz::mode::{K720P60, MODES};
 use hdz::tx::{encode, test_card, vtx_byte, Options, Picture, Transmitter};
 use hdz::FS;
 use hdz::{Decoder, DecoderOptions, Mode};
@@ -133,7 +132,7 @@ fn hiding_badly_received_blocks() {
             let mut hide = state.from(m, 0, HIDE_LIMIT, HIDE_COLOUR);
             decode_frame(m, &b, &mut out, None, Some(&mut hide));
             assert!(out == big_b, "{}: nothing before it", m.name);
-            assert!(hide.age[..rows * units * 4].iter().all(|&h| h == 0));
+            assert!(hide.ages()[..rows * units * 4].iter().all(|&h| h == 0));
         }
         // b after a, its colour another every frame
         state.clear();
@@ -158,7 +157,7 @@ fn hiding_badly_received_blocks() {
                 round <= HIDE_COLOUR_FRAMES as i32,
             );
             assert!(out == picture(&pm, m), "{}: round {round}", m.name);
-            let (age, age7) = (&hide.age[i1..i1 + 4], &hide.age[i7..i7 + 4]);
+            let (age, age7) = (&hide.ages()[i1..i1 + 4], &hide.ages()[i7..i7 + 4]);
             let hf = HIDE_FRAMES as i32;
             let want0 = if round <= hf { round } else { round - hf - 1 };
             assert!(
@@ -207,10 +206,10 @@ fn hiding_badly_received_blocks() {
                 m.name
             );
             assert!(
-                hide.age[i1] == 2
-                    && hide.age[i1 + 2] == 0
-                    && hide.age[i1 + 3] == 0
-                    && hide.age[i7 + 3] == 0
+                hide.ages()[i1] == 2
+                    && hide.ages()[i1 + 2] == 0
+                    && hide.ages()[i1 + 3] == 0
+                    && hide.ages()[i7 + 3] == 0
             );
         }
         // a's own cells with the doubts after a: their colour is as the one shown
@@ -229,10 +228,10 @@ fn hiding_badly_received_blocks() {
             decode_frame(m, &c, &mut out, None, Some(&mut hide));
             assert!(out == big_a);
             assert!(
-                hide.age[i1] == 1
-                    && hide.age[i1 + 2] == 0
-                    && hide.age[i1 + 3] == 0
-                    && hide.age[i7 + 3] == 0
+                hide.ages()[i1] == 1
+                    && hide.ages()[i1 + 2] == 0
+                    && hide.ages()[i1 + 3] == 0
+                    && hide.ages()[i7 + 3] == 0
             );
         }
         // the stream cut short by 10 units: those are kept
@@ -274,38 +273,6 @@ fn hiding_badly_received_blocks() {
         assert!(out == cut, "{}: the stream cut short", m.name);
         eprintln!("hiding {}: kept as they should be", m.name);
     }
-}
-
-/// The Hide's memory: kept from one picture to the next of the same mode, from the row a strip begins at; none for a
-/// picture of another mode than the last, or after clear().
-#[test]
-fn the_hides_memory() {
-    let mut s = HideState::new();
-    let (m, other) = (&K720P60, &K540P90CROP);
-    let row = m.units * 4;
-    {
-        let h = s.from(m, 0, 30.0, 10.0);
-        assert!(h.limit == 30.0 && h.colour == 10.0);
-        assert!(h.age[..m.rows * row].iter().all(|&a| a == HIDE_NOTHING));
-        h.age[5] = 1;
-        h.age[3 * row + 2] = 2;
-    }
-    {
-        let h3 = s.from(m, 3, HIDE_LIMIT, HIDE_COLOUR);
-        assert_eq!(h3.age[2], 2);
-        assert!(h3.limit == HIDE_LIMIT && h3.colour == HIDE_COLOUR);
-    }
-    assert_eq!(s.from(m, 0, HIDE_LIMIT, HIDE_COLOUR).age[5], 1);
-    assert_eq!(
-        s.from(other, 0, HIDE_LIMIT, HIDE_COLOUR).age[5],
-        HIDE_NOTHING
-    );
-    s.from(other, 0, HIDE_LIMIT, HIDE_COLOUR).age[7] = 1;
-    assert_eq!(s.from(m, 0, HIDE_LIMIT, HIDE_COLOUR).age[7], HIDE_NOTHING);
-    assert_eq!(s.from(m, 0, HIDE_LIMIT, HIDE_COLOUR).age[5], HIDE_NOTHING);
-    s.from(m, 0, HIDE_LIMIT, HIDE_COLOUR).age[7] = 1;
-    s.clear();
-    assert_eq!(s.from(m, 0, HIDE_LIMIT, HIDE_COLOUR).age[7], HIDE_NOTHING);
 }
 
 /// The decoder with hiding on: on a clean signal its pictures are those without; on a weak one (12 dB) it hides in at

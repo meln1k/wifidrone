@@ -88,9 +88,6 @@ impl Decoder {
     }
     /// Seconds per stage so far.
     pub fn profile(&self) -> Profile {
-        let mut p = self.fe.profile();
-        p.blocks = self.prof.blocks;
-        p.colour = self.prof.colour;
-        p
+        self.fe.profile() + self.prof
     }
 }

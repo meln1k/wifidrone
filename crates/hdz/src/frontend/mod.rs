@@ -74,7 +74,7 @@ impl Default for Status {
 }
 
 /// Seconds spent per stage. Only `FrontEnd::push` / `push_resampled` (one thread) and the block decoder count; the two
-/// halves apart count none.
+/// halves apart count none. Each stage counts its own; the whole is their sum.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Profile {
     pub resample: f64,
@@ -82,6 +82,19 @@ pub struct Profile {
     pub equalize: f64,
     pub blocks: f64,
     pub colour: f64,
+}
+
+impl std::ops::Add for Profile {
+    type Output = Profile;
+    fn add(self, o: Profile) -> Profile {
+        Profile {
+            resample: self.resample + o.resample,
+            sync_fft: self.sync_fft + o.sync_fft,
+            equalize: self.equalize + o.equalize,
+            blocks: self.blocks + o.blocks,
+            colour: self.colour + o.colour,
+        }
+    }
 }
 
 /// How many of the adapter's antennas a front end takes: A alone, or A and B combined carrier by carrier.
@@ -243,8 +256,8 @@ pub struct FrontEnd {
     rs_b: Option<Resampler>,
     out: Vec<Cf>,
     out_b: Vec<Cf>,
-    /// seconds resampling
-    resample: f64,
+    /// time resampling
+    prof: Profile,
 }
 
 impl FrontEnd {
@@ -268,7 +281,7 @@ impl FrontEnd {
             rs_b: two.then(|| Resampler::new(offset_hz, band)),
             out: vec![Cf::default(); cap],
             out_b: vec![Cf::default(); if two { cap } else { 0 }],
-            resample: 0.0,
+            prof: Profile::default(),
         }
     }
 
@@ -304,7 +317,7 @@ impl FrontEnd {
                 }
                 _ => None,
             };
-            self.resample += t0.elapsed().as_secs_f64();
+            self.prof.resample += t0.elapsed().as_secs_f64();
             iq = &iq[2 * n..];
             pairs -= n;
             let mut sink = OwnSink {
@@ -343,9 +356,6 @@ impl FrontEnd {
         self.eq.osd()
     }
     pub fn profile(&self) -> Profile {
-        let mut p = self.sync.prof;
-        p.resample = self.resample;
-        p.equalize = self.eq.prof.equalize;
-        p
+        self.prof + self.sync.prof + self.eq.prof
     }
 }
