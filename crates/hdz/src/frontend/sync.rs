@@ -27,6 +27,32 @@ const KF: f64 = 0.02;
 const PREFIX_LINE: f64 = 0.5;
 const LOOK_LINE: f64 = 0.49;
 
+/// The continual pilots' fit of a symbol: its phase c and slope g per carrier, and how coherent they are.
+struct PilotFit {
+    c: f64,
+    g: f64,
+    coherence: f32,
+}
+
+/// What the cyclic prefix said when asked.
+enum Prefix {
+    /// the window is where the symbols are (or it could not tell)
+    Here,
+    /// the window moved onto them
+    Moved,
+    /// they are lost: lock again
+    Lost,
+}
+
+/// Antenna x's band of an EqIn.
+fn band_of(inp: &EqIn, x: usize) -> &[Cf; NB] {
+    if x == 0 {
+        &inp.band
+    } else {
+        &inp.band_b
+    }
+}
+
 /// Where the sync side puts each symbol (and lock, unlock, move): into a batch, or straight to the equalizer.
 pub(super) trait Sink {
     const OWN: bool;
@@ -466,271 +492,50 @@ impl FrontEndSync {
         })
     }
 
+    /// Symbol after symbol while locked and the samples are there: the pilots fitted, the cyclic prefix asked when
+    /// they or the equalizer say so, the band to the equalizer, the loops steered, the channel window slid on.
     fn track<S: Sink>(&mut self, sink: &mut S) {
-        let l = lay();
         while self.locked {
             let w = self.sym_t + (CP as i32 - BACK) as f64;
             if (self.ny as f64) < w + N as f64 + 1.0 {
                 return;
             }
             let t0 = if S::OWN { Some(Instant::now()) } else { None };
-            let sqb = (self.sym_in % self.avg as u64) as usize * QUARTER;
-            if self.sym_in >= self.avg as u64 {
-                // the symbol leaving the window takes its pilots with it
-                let ph = self.win_ph[(self.sym_in % self.avg as u64) as usize] as usize;
-                for x in 0..self.ants {
-                    for n in (ph..NC).step_by(4) {
-                        let q = self.sq[x][sqb + n / 4];
-                        self.h2_sum[x][n] = self.h2_sum[x][n] - Cd::new(q.re as f64, q.im as f64);
-                    }
-                }
-                for n in (ph..NC).step_by(4) {
-                    self.h2_cnt[n] -= 1;
-                }
-            }
+            self.slide_window();
             // bin j (carrier j - 513) is the FFT's (j + 512) mod N times exp(i wph (j - 512)), the window's ramp
             let wph = self.fft_symbol(self.sym_t);
-
-            // common phase and timing slope from the continual pilots against their running reference (two antennas:
-            // each over its own antenna's reference, the two added: phase and timing are common)
-            let mut mg = [0f32; N_PILOTS];
-            let mut phi = [0f32; N_PILOTS];
-            if !self.have_ref {
-                for x in 0..self.ants {
-                    for i in 0..N_PILOTS {
-                        let j = l.c.pil[i] as i64;
-                        let f = ((j + (N / 2) as i64) & (N as i64 - 1)) as usize;
-                        self.pref[x][i] = Cf::new(self.tr[x][f], self.ti[x][f])
-                            * Cf::polar(1.0, (wph * (j - (N / 2) as i64) as f64) as f32);
-                    }
-                }
-                self.have_ref = true;
-            }
-            for i in 0..N_PILOTS {
-                let j = l.c.pil[i] as i64;
-                let f = ((j + (N / 2) as i64) & (N as i64 - 1)) as usize;
-                let (pr, pi) = (self.pref[0][i].re, self.pref[0][i].im);
-                let (t0r, t0i) = (self.tr[0][f], self.ti[0][f]);
-                let mut zr = t0r * pr + t0i * pi;
-                let mut zi = t0i * pr - t0r * pi;
-                let mut pp = pr * pr + pi * pi;
-                if self.ants == 2 {
-                    let (qr, qi) = (self.pref[1][i].re, self.pref[1][i].im);
-                    let (t1r, t1i) = (self.tr[1][f], self.ti[1][f]);
-                    zr += t1r * qr + t1i * qi;
-                    zi += t1i * qr - t1r * qi;
-                    pp += qr * qr + qi * qi;
-                }
-                mg[i] = (zr * zr + zi * zi).sqrt() / (pp + 1e-30);
-                phi[i] = atan2_fast(zi, zr) + wph as f32 * (j - (N / 2) as i64) as f32;
-            }
-            let mut num = 0f32;
-            for i in 0..23 {
-                num += wrap_fast(phi[i + 1] - phi[i]);
-            }
-            let g0 = num / (PILOTS[N_PILOTS - 1] - PILOTS[0]) as f32;
-            let (mut sre, mut sim, mut mag) = (0f32, 0f32, 0f32);
-            for i in 0..N_PILOTS {
-                phi[i] = wrap_fast(phi[i] - g0 * PILOTS[i] as f32);
-                let (sn, cs) = sincos_fast(phi[i]);
-                sre += mg[i] * cs;
-                sim += mg[i] * sn;
-                mag += mg[i];
-            }
-            let c0 = atan2_fast(sim, sre);
-            let coherence = (sre * sre + sim * sim).sqrt() / (mag + 1e-30);
-            let (mut sk, mut sa, mut skk, mut ska) = (0f32, 0f32, 0f32, 0f32);
-            for i in 0..N_PILOTS {
-                let k = PILOTS[i] as f32;
-                let an = wrap_fast(phi[i] - c0);
-                sk += k;
-                sa += an;
-                skk += k * k;
-                ska += k * an;
-            }
-            let g1 = (N_PILOTS as f32 * ska - sk * sa) / (N_PILOTS as f32 * skk - sk * sk);
-            let c1 = (sa - g1 * sk) / N_PILOTS as f32;
-            let c = c0 as f64 + c1 as f64;
-            let g = g0 as f64 + g1 as f64;
+            let fit = self.pilot_fit(wph);
             // The pilots lose coherence with their reference when the channel changes faster than it follows (the
             // loops hold, the symbols go on) or when samples went missing (the window onto the symbols again at once).
             // The cyclic prefix tells which: after 8 such symbols and every 64 while it cannot, and when the equalizer
             // says it cannot read the symbols. HOLD symbols without an answer is a lost signal.
-            let good = coherence >= 0.5;
+            let good = fit.coherence >= 0.5;
             let was_good = self.bad == 0;
             self.bad = if good { 0 } else { self.bad + 1 };
-            let asks = self.shared.prefix_asks.load(Relaxed);
-            let pilots_ask = self.bad >= 8 && self.bad % 64 == 8;
-            let eq_asks = asks != self.asks_seen && self.sym_in >= 8;
-            self.asks_seen = asks;
-            if pilots_ask || eq_asks {
-                if let Some(mv) = self.prefix_move() {
-                    if mv.abs() > if pilots_ask { 8 } else { CP as i32 } {
-                        // the symbols start somewhere else
-                        if self.move_window(mv, sink) {
-                            continue;
-                        }
-                        self.unlock(sink);
-                        return;
-                    }
-                    if pilots_ask {
-                        self.have_ref = false; // in place
-                    }
+            match self.ask_prefix(sink) {
+                Prefix::Here => {}
+                Prefix::Moved => continue,
+                Prefix::Lost => {
+                    self.unlock(sink);
+                    return;
                 }
             }
             if self.bad >= HOLD {
                 self.unlock(sink);
                 return;
             }
-            // the band, with the ramp and exp(-i (c + g K)) in one turn: exp(i (A + B j)), straight into the EqIn
             let sym_in = self.sym_in;
-            let ants = self.ants;
             let inp = sink.slot(sym_in);
-            inp.kind = EqKind::Symbol;
-            inp.sym = sym_in;
-            inp.ants = ants as u8;
-            {
-                let lo = N / 2 - B0; // bins below the FFT's middle
-                let bb = wph - g;
-                let aa = -wph * (N / 2) as f64 - c - g * carrier(0) as f64;
-                ramp(&mut self.cr, &mut self.ci, NB, aa + bb * B0 as f64, bb);
-                for x in 0..ants {
-                    let o: &mut [Cf; NB] = if x == 0 {
-                        &mut inp.band
-                    } else {
-                        &mut inp.band_b
-                    };
-                    let (tr, ti) = (&self.tr[x], &self.ti[x]);
-                    let (cr, ci) = (&self.cr[..NB], &self.ci[..NB]);
-                    let (xr, xi) = (&tr[N - lo..N], &ti[N - lo..N]);
-                    for k in 0..lo {
-                        o[k] =
-                            Cf::new(xr[k] * cr[k] - xi[k] * ci[k], xr[k] * ci[k] + xi[k] * cr[k]);
-                    }
-                    let (xr, xi) = (&tr[..NB - lo], &ti[..NB - lo]);
-                    let (cr, ci) = (&cr[lo..], &ci[lo..]);
-                    let o = &mut o[lo..];
-                    for k in 0..NB - lo {
-                        o[k] =
-                            Cf::new(xr[k] * cr[k] - xi[k] * ci[k], xr[k] * ci[k] + xi[k] * cr[k]);
-                    }
-                }
-            }
-            let ex = |x: usize| if x == 0 { &inp.band } else { &inp.band_b };
+            self.write_band(inp, wph, &fit);
             if good {
-                for x in 0..ants {
-                    for i in 0..N_PILOTS {
-                        let p = self.pref[x][i];
-                        self.pref[x][i] = p + (ex(x)[l.c.pil[i] - B0] - p).scale(1.0 / 64.0);
-                    }
-                }
+                self.follow_pilots(inp);
             }
-            // each antenna's noise, from the carriers that carry nothing: for the status, and the weights
-            for x in 0..ants {
-                let mut pw = 0f32;
-                for &k in &l.empty {
-                    pw += ex(x)[bin(k) as usize - B0].norm();
-                }
-                pw /= l.empty.len() as f32;
-                let nz = self.noise[x];
-                self.noise[x] = if nz < 0.0 {
-                    pw
-                } else {
-                    nz + (pw - nz) * (1.0 / 64.0)
-                };
-            }
-            // the transmitter's centre sits one carrier above ours, so the pilots turn by 2 pi (window advance) / N
-            // per symbol even with the carrier exact: only what is left over is a carrier error
-            if self.sym_in > 0 && good && was_good {
-                self.cfo += KF * wrap(c - self.last_c - 2.0 * PI * (w - self.last_w) / N as f64)
-                    / (2.0 * PI)
-                    * self.fs
-                    / T as f64;
-            }
-            if good {
-                self.last_c = c;
-                self.last_w = w;
-            }
-            // window timing loop: slope g = 2 pi delta / N, the window is delta samples late
-            let delta = if good { g * N as f64 / (2.0 * PI) } else { 0.0 };
-            self.drift -= KI * delta;
-            self.sym_t += T as f64 + self.drift - KP * delta;
-            // ofdm.pilot_phase as a vote only (the quarter of the comb whose median power is largest): the scattered
-            // pilots step one quarter down the comb every symbol; asked of every symbol for the first 64, then of one
-            // in 8
-            let ask = self.sym_in < 64 || self.sym_in.is_multiple_of(8);
-            let mut meas = 0;
-            let mut best = -1f32;
-            if ask {
-                for b in 0..4 {
-                    let mut pw = [0f32; QUARTER];
-                    for n in 0..QUARTER {
-                        pw[n] = inp.band[l.c.comb[b + 4 * n] - B0].norm();
-                    }
-                    if ants == 2 {
-                        for n in 0..QUARTER {
-                            pw[n] += inp.band_b[l.c.comb[b + 4 * n] - B0].norm();
-                        }
-                    }
-                    let mut med = 0f32;
-                    for i in 0..QUARTER {
-                        let mut rank = 0;
-                        for j in 0..QUARTER {
-                            rank += (pw[j] < pw[i]) as i32;
-                        }
-                        med += if rank == 13 || rank == 14 { pw[i] } else { 0.0 };
-                    }
-                    if med > best {
-                        best = med;
-                        meas = b;
-                    }
-                }
-            }
-            let off = ((meas as u64 + self.sym_in) % 4) as usize;
-            if good && ask {
-                for o in 0..4 {
-                    self.ph_votes[o] = self.ph_votes[o] * 0.98 + (o == off) as i32 as f32;
-                }
-            }
-            let mut best_off = 0;
-            for o in 1..4 {
-                if self.ph_votes[o] > self.ph_votes[best_off] {
-                    best_off = o;
-                }
-            }
-            let ph = ((best_off as i32 - (self.sym_in % 4) as i32) % 4 + 4) % 4;
-            self.win_ph[(self.sym_in % self.avg as u64) as usize] = ph as u8;
-            for x in 0..ants {
-                for n in (ph as usize..NC).step_by(4) {
-                    let z = ex(x)[l.c.comb[n] - B0];
-                    let q = z * z;
-                    self.sq[x][sqb + n / 4] = q;
-                    self.h2_sum[x][n] += Cd::new(q.re as f64, q.im as f64);
-                }
-            }
-            for n in (ph as usize..NC).step_by(4) {
-                self.h2_cnt[n] += 1;
-            }
+            self.update_noise(inp);
+            self.steer(&fit, w, good, was_good);
+            let ph = self.vote_quarter(inp, good);
+            self.add_pilots(inp, ph);
             self.sym_in += 1;
-            // the window holds symbols sym_in - avg .. sym_in - 1: the equalizer takes the one at its centre
-            let mut out = 0u64;
-            if self.sym_in > self.look as u64 {
-                out = self.sym_in - self.look as u64;
-                inp.ph = self.win_ph[((out - 1) % self.avg as u64) as usize];
-                inp.dc = (-(self.offset_hz + self.cfo + self.sp) / self.sp) as f32;
-                for n in 0..NC {
-                    inp.h2r[n] = self.h2_sum[0][n].re as f32;
-                    inp.h2i[n] = self.h2_sum[0][n].im as f32;
-                    inp.cnt[n] = self.h2_cnt[n] as f32;
-                }
-                if ants == 2 {
-                    for n in 0..NC {
-                        inp.h2r_b[n] = self.h2_sum[1][n].re as f32;
-                        inp.h2i_b[n] = self.h2_sum[1][n].im as f32;
-                    }
-                    inp.noise = self.noise;
-                }
-            }
+            let out = self.hand_out(inp);
             if let Some(t0) = t0 {
                 self.prof.sync_fft += t0.elapsed().as_secs_f64();
             }
@@ -747,6 +552,293 @@ impl FrontEndSync {
                 return;
             }
         }
+    }
+
+    /// The symbol leaving the channel window takes its pilots with it.
+    fn slide_window(&mut self) {
+        if self.sym_in < self.avg as u64 {
+            return;
+        }
+        let at = (self.sym_in % self.avg as u64) as usize;
+        let (ph, sqb) = (self.win_ph[at] as usize, at * QUARTER);
+        for x in 0..self.ants {
+            for n in (ph..NC).step_by(4) {
+                let q = self.sq[x][sqb + n / 4];
+                self.h2_sum[x][n] = self.h2_sum[x][n] - Cd::new(q.re as f64, q.im as f64);
+            }
+        }
+        for n in (ph..NC).step_by(4) {
+            self.h2_cnt[n] -= 1;
+        }
+    }
+
+    /// Common phase and timing slope from the continual pilots against their running reference (two antennas: each
+    /// over its own antenna's reference, the two added: phase and timing are common).
+    fn pilot_fit(&mut self, wph: f64) -> PilotFit {
+        let l = lay();
+        let mut mg = [0f32; N_PILOTS];
+        let mut phi = [0f32; N_PILOTS];
+        if !self.have_ref {
+            for x in 0..self.ants {
+                for i in 0..N_PILOTS {
+                    let j = l.c.pil[i] as i64;
+                    let f = ((j + (N / 2) as i64) & (N as i64 - 1)) as usize;
+                    self.pref[x][i] = Cf::new(self.tr[x][f], self.ti[x][f])
+                        * Cf::polar(1.0, (wph * (j - (N / 2) as i64) as f64) as f32);
+                }
+            }
+            self.have_ref = true;
+        }
+        for i in 0..N_PILOTS {
+            let j = l.c.pil[i] as i64;
+            let f = ((j + (N / 2) as i64) & (N as i64 - 1)) as usize;
+            let (pr, pi) = (self.pref[0][i].re, self.pref[0][i].im);
+            let (t0r, t0i) = (self.tr[0][f], self.ti[0][f]);
+            let mut zr = t0r * pr + t0i * pi;
+            let mut zi = t0i * pr - t0r * pi;
+            let mut pp = pr * pr + pi * pi;
+            if self.ants == 2 {
+                let (qr, qi) = (self.pref[1][i].re, self.pref[1][i].im);
+                let (t1r, t1i) = (self.tr[1][f], self.ti[1][f]);
+                zr += t1r * qr + t1i * qi;
+                zi += t1i * qr - t1r * qi;
+                pp += qr * qr + qi * qi;
+            }
+            mg[i] = (zr * zr + zi * zi).sqrt() / (pp + 1e-30);
+            phi[i] = atan2_fast(zi, zr) + wph as f32 * (j - (N / 2) as i64) as f32;
+        }
+        let mut num = 0f32;
+        for i in 0..N_PILOTS - 1 {
+            num += wrap_fast(phi[i + 1] - phi[i]);
+        }
+        let g0 = num / (PILOTS[N_PILOTS - 1] - PILOTS[0]) as f32;
+        let (mut sre, mut sim, mut mag) = (0f32, 0f32, 0f32);
+        for i in 0..N_PILOTS {
+            phi[i] = wrap_fast(phi[i] - g0 * PILOTS[i] as f32);
+            let (sn, cs) = sincos_fast(phi[i]);
+            sre += mg[i] * cs;
+            sim += mg[i] * sn;
+            mag += mg[i];
+        }
+        let c0 = atan2_fast(sim, sre);
+        let coherence = (sre * sre + sim * sim).sqrt() / (mag + 1e-30);
+        let (mut sk, mut sa, mut skk, mut ska) = (0f32, 0f32, 0f32, 0f32);
+        for i in 0..N_PILOTS {
+            let k = PILOTS[i] as f32;
+            let an = wrap_fast(phi[i] - c0);
+            sk += k;
+            sa += an;
+            skk += k * k;
+            ska += k * an;
+        }
+        let g1 = (N_PILOTS as f32 * ska - sk * sa) / (N_PILOTS as f32 * skk - sk * sk);
+        let c1 = (sa - g1 * sk) / N_PILOTS as f32;
+        PilotFit {
+            c: c0 as f64 + c1 as f64,
+            g: g0 as f64 + g1 as f64,
+            coherence,
+        }
+    }
+
+    /// The cyclic prefix asked where the symbols start, when the pilots (after 8 symbols out of coherence, and every
+    /// 64 while that goes on) or the equalizer ask.
+    fn ask_prefix<S: Sink>(&mut self, sink: &mut S) -> Prefix {
+        let asks = self.shared.prefix_asks.load(Relaxed);
+        let pilots_ask = self.bad >= 8 && self.bad % 64 == 8;
+        let eq_asks = asks != self.asks_seen && self.sym_in >= 8;
+        self.asks_seen = asks;
+        if !(pilots_ask || eq_asks) {
+            return Prefix::Here;
+        }
+        let Some(mv) = self.prefix_move() else {
+            return Prefix::Here;
+        };
+        if mv.abs() > if pilots_ask { 8 } else { CP as i32 } {
+            // the symbols start somewhere else
+            return if self.move_window(mv, sink) {
+                Prefix::Moved
+            } else {
+                Prefix::Lost
+            };
+        }
+        if pilots_ask {
+            self.have_ref = false; // in place
+        }
+        Prefix::Here
+    }
+
+    /// The band into the EqIn, with the ramp and exp(-i (c + g K)) in one turn: exp(i (A + B j)).
+    fn write_band(&mut self, inp: &mut EqIn, wph: f64, fit: &PilotFit) {
+        inp.kind = EqKind::Symbol;
+        inp.sym = self.sym_in;
+        inp.ants = self.ants as u8;
+        let lo = N / 2 - B0; // bins below the FFT's middle
+        let bb = wph - fit.g;
+        let aa = -wph * (N / 2) as f64 - fit.c - fit.g * carrier(0) as f64;
+        ramp(&mut self.cr, &mut self.ci, NB, aa + bb * B0 as f64, bb);
+        for x in 0..self.ants {
+            let o: &mut [Cf; NB] = if x == 0 {
+                &mut inp.band
+            } else {
+                &mut inp.band_b
+            };
+            let (tr, ti) = (&self.tr[x], &self.ti[x]);
+            let (cr, ci) = (&self.cr[..NB], &self.ci[..NB]);
+            let (xr, xi) = (&tr[N - lo..N], &ti[N - lo..N]);
+            for k in 0..lo {
+                o[k] = Cf::new(xr[k] * cr[k] - xi[k] * ci[k], xr[k] * ci[k] + xi[k] * cr[k]);
+            }
+            let (xr, xi) = (&tr[..NB - lo], &ti[..NB - lo]);
+            let (cr, ci) = (&cr[lo..], &ci[lo..]);
+            let o = &mut o[lo..];
+            for k in 0..NB - lo {
+                o[k] = Cf::new(xr[k] * cr[k] - xi[k] * ci[k], xr[k] * ci[k] + xi[k] * cr[k]);
+            }
+        }
+    }
+
+    /// The continual pilots' reference follows a coherent symbol's.
+    fn follow_pilots(&mut self, inp: &EqIn) {
+        let l = lay();
+        for x in 0..self.ants {
+            for i in 0..N_PILOTS {
+                let p = self.pref[x][i];
+                self.pref[x][i] = p + (band_of(inp, x)[l.c.pil[i] - B0] - p).scale(1.0 / 64.0);
+            }
+        }
+    }
+
+    /// Each antenna's noise, from the carriers that carry nothing: for the status, and the weights.
+    fn update_noise(&mut self, inp: &EqIn) {
+        let l = lay();
+        for x in 0..self.ants {
+            let mut pw = 0f32;
+            for &k in &l.empty {
+                pw += band_of(inp, x)[bin(k) as usize - B0].norm();
+            }
+            pw /= l.empty.len() as f32;
+            let nz = self.noise[x];
+            self.noise[x] = if nz < 0.0 {
+                pw
+            } else {
+                nz + (pw - nz) * (1.0 / 64.0)
+            };
+        }
+    }
+
+    /// The carrier and window timing loops, by the pilots' fit of a symbol whose window was at `w`.
+    fn steer(&mut self, fit: &PilotFit, w: f64, good: bool, was_good: bool) {
+        // the transmitter's centre sits one carrier above ours, so the pilots turn by 2 pi (window advance) / N per
+        // symbol even with the carrier exact: only what is left over is a carrier error
+        if self.sym_in > 0 && good && was_good {
+            self.cfo += KF * wrap(fit.c - self.last_c - 2.0 * PI * (w - self.last_w) / N as f64)
+                / (2.0 * PI)
+                * self.fs
+                / T as f64;
+        }
+        if good {
+            self.last_c = fit.c;
+            self.last_w = w;
+        }
+        // window timing loop: slope g = 2 pi delta / N, the window is delta samples late
+        let delta = if good {
+            fit.g * N as f64 / (2.0 * PI)
+        } else {
+            0.0
+        };
+        self.drift -= KI * delta;
+        self.sym_t += T as f64 + self.drift - KP * delta;
+    }
+
+    /// ofdm.pilot_phase as a vote only (the quarter of the comb whose median power is largest): the scattered pilots
+    /// step one quarter down the comb every symbol; asked of every symbol for the first 64, then of one in 8. Returns
+    /// the symbol's quarter by the votes.
+    fn vote_quarter(&mut self, inp: &EqIn, good: bool) -> usize {
+        let l = lay();
+        let ask = self.sym_in < 64 || self.sym_in.is_multiple_of(8);
+        let mut meas = 0;
+        let mut best = -1f32;
+        if ask {
+            for b in 0..4 {
+                let mut pw = [0f32; QUARTER];
+                for n in 0..QUARTER {
+                    pw[n] = inp.band[l.c.comb[b + 4 * n] - B0].norm();
+                }
+                if self.ants == 2 {
+                    for n in 0..QUARTER {
+                        pw[n] += inp.band_b[l.c.comb[b + 4 * n] - B0].norm();
+                    }
+                }
+                let mut med = 0f32;
+                for i in 0..QUARTER {
+                    let mut rank = 0;
+                    for j in 0..QUARTER {
+                        rank += (pw[j] < pw[i]) as i32;
+                    }
+                    med += if rank == 13 || rank == 14 { pw[i] } else { 0.0 };
+                }
+                if med > best {
+                    best = med;
+                    meas = b;
+                }
+            }
+        }
+        let off = ((meas as u64 + self.sym_in) % 4) as usize;
+        if good && ask {
+            for o in 0..4 {
+                self.ph_votes[o] = self.ph_votes[o] * 0.98 + (o == off) as i32 as f32;
+            }
+        }
+        let mut best_off = 0;
+        for o in 1..4 {
+            if self.ph_votes[o] > self.ph_votes[best_off] {
+                best_off = o;
+            }
+        }
+        (((best_off as i32 - (self.sym_in % 4) as i32) % 4 + 4) % 4) as usize
+    }
+
+    /// The symbol's scattered pilots (quarter ph), squared, into the channel window.
+    fn add_pilots(&mut self, inp: &EqIn, ph: usize) {
+        let l = lay();
+        let at = (self.sym_in % self.avg as u64) as usize;
+        let sqb = at * QUARTER;
+        self.win_ph[at] = ph as u8;
+        for x in 0..self.ants {
+            for n in (ph..NC).step_by(4) {
+                let z = band_of(inp, x)[l.c.comb[n] - B0];
+                let q = z * z;
+                self.sq[x][sqb + n / 4] = q;
+                self.h2_sum[x][n] += Cd::new(q.re as f64, q.im as f64);
+            }
+        }
+        for n in (ph..NC).step_by(4) {
+            self.h2_cnt[n] += 1;
+        }
+    }
+
+    /// The window holds symbols sym_in - avg .. sym_in - 1: the equalizer takes the one at its centre, with the
+    /// window's sums, from this EqIn. Returns its number + 1 (0: none yet).
+    fn hand_out(&self, inp: &mut EqIn) -> u64 {
+        if self.sym_in <= self.look as u64 {
+            return 0;
+        }
+        let out = self.sym_in - self.look as u64;
+        inp.ph = self.win_ph[((out - 1) % self.avg as u64) as usize];
+        inp.dc = (-(self.offset_hz + self.cfo + self.sp) / self.sp) as f32;
+        for n in 0..NC {
+            inp.h2r[n] = self.h2_sum[0][n].re as f32;
+            inp.h2i[n] = self.h2_sum[0][n].im as f32;
+            inp.cnt[n] = self.h2_cnt[n] as f32;
+        }
+        if self.ants == 2 {
+            for n in 0..NC {
+                inp.h2r_b[n] = self.h2_sum[1][n].re as f32;
+                inp.h2i_b[n] = self.h2_sum[1][n].im as f32;
+            }
+            inp.noise = self.noise;
+        }
+        out
     }
 
     /// The front end's status (the sync side's thread).
