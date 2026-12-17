@@ -1,0 +1,63 @@
+{
+  "nodes": {
+    "devourer": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796100833,
+        "narHash": "sha256-AcPoGxgRvM2DKRfkUSwb/HPjWcfa7qfO3KKZKbfis9s=",
+        "owner": "snokvist",
+        "repo": "devourer",
+        "rev": "80f0284f5916e0945c3d0e4dbea77c25d699ab0f",
+        "type": "github"
+      },
+      "original": {
+        "owner": "snokvist",
+        "repo": "devourer",
+        "rev": "80f0284f5916e0945c3d0e4dbea77c25d699ab0f",
+        "type": "github"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1775646162,
+        "narHash": "sha256-+/60aN7S81sV3YEMIQBJcXvBZ5/uPHGa0yh3TexIki0=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "b5d476ea3060e8e5a804609137458c695a90fc0e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "b5d476ea3060e8e5a804609137458c695a90fc0e",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "devourer": "devourer",
+        "nixpkgs": "nixpkgs",
+        "wifi-sdr": "wifi-sdr"
+      }
+    },
+    "wifi-sdr": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796117894,
+        "narHash": "sha256-jnu76Q9rBDfAlzwuewwzTRH5c0EM85tAsPN9ZZaBpS0=",
+        "owner": "gilankpam",
+        "repo": "wifi-sdr",
+        "rev": "6b70d2275b29afbd179b0bceaecba2c1c16db2b4",
+        "type": "github"
+      },
+      "original": {
+        "owner": "gilankpam",
+        "repo": "wifi-sdr",
+        "rev": "6b70d2275b29afbd179b0bceaecba2c1c16db2b4",
+        "type": "github"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

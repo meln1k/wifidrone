@@ -1,0 +1,12 @@
+[package]
+name = "wsdr"
+description = "Safe Rust bindings to wifi-sdr's Receiver (RTL8812BU as an SDR), built by Nix"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+links = "wsdrcore"
+
+[dependencies]
+
+[build-dependencies]
+cc = "1"

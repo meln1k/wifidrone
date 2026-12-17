@@ -1,0 +1,10 @@
+[package]
+name = "hdzrx"
+description = "HDZero video receiver for Linux with an RTL8812BU USB adapter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+hdz = { path = "../hdz" }
+wsdr = { path = "../wsdr" }

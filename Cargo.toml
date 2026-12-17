@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = ["crates/hdz", "crates/wsdr", "crates/hdzrx"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-only"
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "thin"
+debug = 1
+
+# The decoder is far too slow unoptimized for tests on real-length signals.
+[profile.dev.package.hdz]
+opt-level = 3
+
+[profile.test]
+opt-level = 3

@@ -1,0 +1,8 @@
+[package]
+name = "hdz"
+description = "HDZero OFDM video decoder: 40 MS/s IQ in, RGBX frames out (Rust port of kepyur/fpvDROID's dsp/hdz)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
