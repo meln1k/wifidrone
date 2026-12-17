@@ -10,7 +10,7 @@
 use crate::doubt::{CELL_BITS, LEVEL_DOUBT, LEVEL_DOUBT_CARRIER, SIGN_DOUBT, SIGN_DOUBT_CARRIER};
 use crate::f4::F4;
 use crate::frontend::Profile;
-use crate::mode::{Mode, Unit, MAX_ROWS, MAX_W, UNIT54, UNIT56, UNIT62, UNIT66};
+use crate::mode::{Mode, Unit, MAX_ROWS, MAX_W};
 use crate::tables::{Lw, CDC_STEP, CFIELD, DC_STEP, LUMA_TAB, ZIGZAG};
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -41,15 +41,6 @@ impl Bits {
     fn num(&self, a: i32, w: i32) -> i32 {
         ((self.from(a) >> 1) >> (63 - w)) as i32
     }
-}
-
-/// Stream bits given one per byte.
-fn pack(bits: &[u8], n: usize) -> Bits {
-    let mut x = 0u128;
-    for &b in &bits[..n] {
-        x = x << 1 | (b & 1) as u128;
-    }
-    Bits { x: x << (128 - n) }
 }
 
 /// Eight cells, loaded as one word -> their 16 sign bits (per cell I then Q, the first cell at the top) and, 16 bits
@@ -332,44 +323,6 @@ fn chroma<D: Dmg>(x: &Bits, out: &mut [i32; 16], dmg: &mut D) {
         dmg,
     );
     group(x, p, &mut out[8..], 8, w8, w8, CLOW, ZERO_NONE, dmg);
-}
-
-/// One unit of 62 cells -> the stream bits of its two luma blocks (22 cells) and its chroma halves: per block the sign
-/// bits cell by cell (I then Q), then the inner/outer bits the same way.
-pub fn unit_bits(cells: &[u8], luma: &mut [[u8; 88]; 2], chroma: &mut [[u8; 36]; 2]) {
-    for j in 0..2 {
-        for c in 0..22 {
-            let v = cells[22 * j + c];
-            luma[j][2 * c] = v & 1;
-            luma[j][2 * c + 1] = v >> 1 & 1;
-            luma[j][44 + 2 * c] = v >> 2 & 1;
-            luma[j][45 + 2 * c] = v >> 3 & 1;
-        }
-    }
-    for h in 0..2 {
-        for c in 0..9 {
-            let v = cells[44 + 9 * h + c];
-            chroma[h][2 * c] = v & 1;
-            chroma[h][2 * c + 1] = v >> 1 & 1;
-            chroma[h][18 + 2 * c] = v >> 2 & 1;
-            chroma[h][19 + 2 * c] = v >> 3 & 1;
-        }
-    }
-}
-
-/// A block's stream bits (0 or 1, 4 x kind.luma of them) -> 64 DCT coefficients in zigzag order, the first 32 sent.
-pub fn luma_coefficients(bits: &[u8], out: &mut [i32; 64], kind: Unit) {
-    *out = [0; 64];
-    let mut c = [0i32; 32];
-    luma(&pack(bits, 4 * kind.luma as usize), &mut c, &mut NoDamage);
-    out[..32].copy_from_slice(&c);
-}
-/// The same for a colour block (4 x kind.chroma bits), the first 16 sent.
-pub fn chroma_coefficients(bits: &[u8], out: &mut [i32; 64], kind: Unit) {
-    *out = [0; 64];
-    let mut c = [0i32; 16];
-    chroma(&pack(bits, 4 * kind.chroma as usize), &mut c, &mut NoDamage);
-    out[..16].copy_from_slice(&c);
 }
 
 // ---- the inverse DCT ----
@@ -676,9 +629,9 @@ struct Doubts {
     any: u8,
     carrier: u8,
 }
-/// n cells' doubts: of any kind, and the carrier's where the symbol's are not.
+/// n cells' doubts (at least 8): of any kind, and the carrier's where the symbol's are not.
 #[inline(always)]
-fn doubts_of<const N: usize>(cells: &[u8]) -> Doubts {
+fn doubts_of(cells: &[u8], n: usize) -> Doubts {
     let (mut all, mut car) = (0u64, 0u64);
     let mut take = |c: usize| {
         let w = load8(cells, c);
@@ -686,12 +639,12 @@ fn doubts_of<const N: usize>(cells: &[u8]) -> Doubts {
         car |= w >> 2 & !w;
     };
     let mut c = 0;
-    while c + 8 <= N {
+    while c + 8 <= n {
         take(c);
         c += 8;
     }
-    if !N.is_multiple_of(8) {
-        take(N - 8);
+    if !n.is_multiple_of(8) {
+        take(n - 8);
     }
     let bytes = |mut w: u64| {
         w |= w >> 32;
@@ -849,7 +802,7 @@ fn keep<const LC: usize, const CC: usize, const W: usize>(
     if d.carrier != 0 {
         for (j, o) in own.iter_mut().enumerate() {
             let ch = &unit[2 * LC + CC * j..];
-            if doubts_of::<CC>(ch).carrier == 0 {
+            if doubts_of(ch, CC).carrier == 0 {
                 continue;
             }
             let mut cv = [0i32; 16];
@@ -973,7 +926,7 @@ fn rows_of<const LC: usize, const CC: usize, const W: usize, const HIDE: bool>(
                 unit_of::<LC, CC, W, NoDamage>(unit, &mut y, &mut cb, &mut cr, col, &mut p, t);
             } else {
                 // (the damage is counted where a cell of the unit is doubted: on a clean signal, nowhere)
-                let d = doubts_of_unit::<LC, CC>(unit, u_cells);
+                let d = doubts_of(unit, u_cells);
                 if d.any != 0 {
                     unit_of::<LC, CC, W, Damage>(unit, &mut y, &mut cb, &mut cr, col, &mut p, t);
                 } else {
@@ -1004,34 +957,6 @@ fn rows_of<const LC: usize, const CC: usize, const W: usize, const HIDE: bool>(
             p.blocks += (t1 - t0).as_secs_f64();
             p.colour += t1.elapsed().as_secs_f64();
         }
-    }
-}
-
-/// doubts_of over a whole unit (2 (LC + CC) cells).
-#[inline(always)]
-fn doubts_of_unit<const LC: usize, const CC: usize>(unit: &[u8], n: usize) -> Doubts {
-    let (mut all, mut car) = (0u64, 0u64);
-    let mut take = |c: usize| {
-        let w = load8(unit, c);
-        all |= w;
-        car |= w >> 2 & !w;
-    };
-    let mut c = 0;
-    while c + 8 <= n {
-        take(c);
-        c += 8;
-    }
-    if !n.is_multiple_of(8) {
-        take(n - 8);
-    }
-    let bytes = |mut w: u64| {
-        w |= w >> 32;
-        w |= w >> 16;
-        (w | w >> 8) as u8
-    };
-    Doubts {
-        any: bytes(all) & !CELL_BITS,
-        carrier: bytes(car) & (SIGN_DOUBT | LEVEL_DOUBT),
     }
 }
 
@@ -1072,11 +997,10 @@ pub fn decode_rows(
         };
     }
     match mode.unit {
-        UNIT62 => go!(22, 9, 960),
-        UNIT54 => go!(19, 8, 1440),
-        UNIT56 => go!(20, 8, 960),
-        UNIT66 => go!(23, 10, 720),
-        _ => unreachable!("every mode's kind of unit is here"),
+        Unit::Cells62 => go!(22, 9, 960),
+        Unit::Cells54 => go!(19, 8, 1440),
+        Unit::Cells56 => go!(20, 8, 960),
+        Unit::Cells66 => go!(23, 10, 720),
     }
 }
 
@@ -1089,9 +1013,9 @@ mod tests {
     fn widest_and_units() {
         for m in MODES.iter() {
             let w = match m.unit {
-                UNIT62 | UNIT56 => 960,
-                UNIT54 => 1440,
-                _ => 720,
+                Unit::Cells62 | Unit::Cells56 => 960,
+                Unit::Cells54 => 1440,
+                Unit::Cells66 => 720,
             };
             assert!(m.w <= w);
             assert!(m.unit.cells() as usize <= MAX_UNIT_CELLS);

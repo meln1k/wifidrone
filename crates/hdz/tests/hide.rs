@@ -32,8 +32,8 @@ fn hiding_badly_received_blocks() {
         let nb = (m.w / 8) as usize;
         let (uc, lc, cc) = (
             m.unit.cells() as usize,
-            m.unit.luma as usize,
-            m.unit.chroma as usize,
+            m.unit.luma() as usize,
+            m.unit.chroma() as usize,
         );
         let (rows, units) = (m.rows as usize, m.units as usize);
         let pa = test_card(0, m);

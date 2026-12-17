@@ -191,8 +191,8 @@ pub fn encode(p: &Picture, m: &Mode, cells: &mut Vec<u8>) {
     cells.clear();
     cells.resize(m.stream(), 0);
     let (luma, chroma, uc) = (
-        m.unit.luma as usize,
-        m.unit.chroma as usize,
+        m.unit.luma() as usize,
+        m.unit.chroma() as usize,
         m.unit.cells() as usize,
     );
     let mut lb = [0u8; 92];

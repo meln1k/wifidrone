@@ -19,34 +19,36 @@ pub const TAIL_END: i32 = 2;
 
 /// A kind of unit (16 x 8 pixels): its cells, two luma blocks of `luma` (8 x 8 pixels each), then its colour's two
 /// halves (Cb, Cr) of `chroma`. A block's stream bits are 4 a cell; what its fields ask past them reads as zeros.
+///
+/// By its cells: 62 (720p60, 540p90 crop, 540p60), 54 (1080p30), 56 (960x720p60), 66 (540p90); the VTX's encoder
+/// register 0x21 is half a unit's cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Unit {
-    pub luma: i32,
-    pub chroma: i32,
+pub enum Unit {
+    Cells62,
+    Cells54,
+    Cells56,
+    Cells66,
 }
 impl Unit {
-    pub const fn cells(&self) -> i32 {
-        2 * (self.luma + self.chroma)
+    pub const fn luma(self) -> i32 {
+        match self {
+            Unit::Cells62 => 22,
+            Unit::Cells54 => 19,
+            Unit::Cells56 => 20,
+            Unit::Cells66 => 23,
+        }
+    }
+    pub const fn chroma(self) -> i32 {
+        match self {
+            Unit::Cells62 => 9,
+            Unit::Cells54 | Unit::Cells56 => 8,
+            Unit::Cells66 => 10,
+        }
+    }
+    pub const fn cells(self) -> i32 {
+        2 * (self.luma() + self.chroma())
     }
 }
-/// 62 cells (720p60, 540p90 crop, 540p60), 54 (1080p30), 56 (960x720p60), 66 (540p90): the VTX's encoder register
-/// 0x21 is half a unit's cells.
-pub const UNIT62: Unit = Unit {
-    luma: 22,
-    chroma: 9,
-};
-pub const UNIT54: Unit = Unit {
-    luma: 19,
-    chroma: 8,
-};
-pub const UNIT56: Unit = Unit {
-    luma: 20,
-    chroma: 8,
-};
-pub const UNIT66: Unit = Unit {
-    luma: 23,
-    chroma: 10,
-};
 
 /// The shape the goggles show a mode's picture at: the camera's (by the status packet), 4:3 or 16:9.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,7 +145,7 @@ pub static K720P60: Mode = Mode {
     h: 720,
     rows: 90,
     units: 60,
-    unit: UNIT62,
+    unit: Unit::Cells62,
     band: Band::Wide,
     shown: Aspect::Camera,
 };
@@ -158,7 +160,7 @@ pub static K540P90CROP: Mode = Mode {
     h: 536,
     rows: 67,
     units: 45,
-    unit: UNIT62,
+    unit: Unit::Cells62,
     band: Band::Wide,
     shown: Aspect::Standard,
 };
@@ -173,7 +175,7 @@ pub static K1080P30: Mode = Mode {
     h: 1080,
     rows: 135,
     units: 90,
-    unit: UNIT54,
+    unit: Unit::Cells54,
     band: Band::Wide,
     shown: Aspect::Wide,
 };
@@ -188,7 +190,7 @@ pub static K960X720P60: Mode = Mode {
     h: 720,
     rows: 90,
     units: 60,
-    unit: UNIT56,
+    unit: Unit::Cells56,
     band: Band::Wide,
     shown: Aspect::Camera,
 };
@@ -203,7 +205,7 @@ pub static K540P90: Mode = Mode {
     h: 536,
     rows: 67,
     units: 45,
-    unit: UNIT66,
+    unit: Unit::Cells66,
     band: Band::Wide,
     shown: Aspect::Standard,
 };
@@ -218,7 +220,7 @@ pub static K540P60: Mode = Mode {
     h: 536,
     rows: 67,
     units: 45,
-    unit: UNIT62,
+    unit: Unit::Cells62,
     band: Band::Narrow,
     shown: Aspect::Standard,
 };
