@@ -16,7 +16,7 @@ use hdz::{Decoder, DecoderOptions, Mode};
 fn picture(p: &Picture, m: &Mode) -> Vec<u8> {
     let mut c = Vec::new();
     encode(p, m, &mut c);
-    let mut rgbx = vec![0u8; (m.w * m.h * 4) as usize];
+    let mut rgbx = vec![0u8; m.w * m.h * 4];
     decode_frame(m, &c, &mut rgbx, None, None);
     rgbx
 }
@@ -30,13 +30,9 @@ fn picture(p: &Picture, m: &Mode) -> Vec<u8> {
 #[test]
 fn hiding_badly_received_blocks() {
     for &m in MODES.iter() {
-        let nb = (m.w / 8) as usize;
-        let (uc, lc, cc) = (
-            m.unit.cells() as usize,
-            m.unit.luma() as usize,
-            m.unit.chroma() as usize,
-        );
-        let (rows, units) = (m.rows as usize, m.units as usize);
+        let nb = m.w / 8;
+        let (uc, lc, cc) = (m.unit.cells(), m.unit.luma(), m.unit.chroma());
+        let (rows, units) = (m.rows, m.units);
         let pa = test_card(0, m);
         let later = |step: i32| {
             let mut pb = pa.clone();
@@ -64,7 +60,7 @@ fn hiding_badly_received_blocks() {
             }
             pb
         };
-        let px = (m.w * m.h * 4) as usize;
+        let px = m.w * m.h * 4;
         let mut out = vec![0u8; px];
         let both = SIGN_DOUBT | LEVEL_DOUBT;
         let carrier = SIGN_DOUBT_CARRIER | LEVEL_DOUBT_CARRIER;
@@ -286,13 +282,11 @@ fn hiding_badly_received_blocks() {
 fn the_hides_memory() {
     let mut s = HideState::new();
     let (m, other) = (&K720P60, &K540P90CROP);
-    let row = m.units as usize * 4;
+    let row = m.units * 4;
     {
         let h = s.from(m, 0, 30.0, 10.0);
         assert!(h.limit == 30.0 && h.colour == 10.0);
-        assert!(h.age[..m.rows as usize * row]
-            .iter()
-            .all(|&a| a == HIDE_NOTHING));
+        assert!(h.age[..m.rows * row].iter().all(|&a| a == HIDE_NOTHING));
         h.age[5] = 1;
         h.age[3 * row + 2] = 2;
     }

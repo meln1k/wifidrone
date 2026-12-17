@@ -11,6 +11,8 @@ use hdz::{
     Resampler,
 };
 use hdz::{Antennas, FS};
+use std::num::NonZeroUsize;
+use std::ops::Range;
 
 fn opts(mode: &'static Mode, offset_hz: f64, snr_db: f64) -> Options {
     Options {
@@ -43,7 +45,7 @@ fn the_picture() {
         let mut cells = Vec::new();
         encode(&card, m, &mut cells);
         assert_eq!(cells.len(), m.stream());
-        let (w, h) = (m.w as usize, m.h as usize);
+        let (w, h) = (m.w, m.h);
         let mut rgbx = vec![0u8; w * h * 4];
         decode_frame(m, &cells, &mut rgbx, None, None);
         let mut worst = 0f32;
@@ -58,7 +60,7 @@ fn the_picture() {
         }
         eprintln!("picture {}: worst {worst:.1} levels off", m.name);
         assert!(worst <= 6.0, "{}", m.name);
-        let r = (m.rows * 7 / 9 * 8 + 4) as usize;
+        let r = m.rows * 7 / 9 * 8 + 4;
         let bx = &rgbx[(r * w + 5 * 16 + 8) * 4..];
         assert!(
             bx[0] > 220 && bx[1] > 220 && bx[2] > 220,
@@ -200,7 +202,7 @@ fn nothing_there() {
         fe.push(
             &x,
             BANK,
-            &mut |_: &[u8], _: &'static Mode, _: i32, _: i32| frames += 1,
+            &mut |_: &[u8], _: &'static Mode, _| frames += 1,
             None,
         );
     }
@@ -345,7 +347,7 @@ fn samples_go_missing() {
                 fe.push(
                     &a,
                     BANK,
-                    &mut |c: &[u8], m: &'static Mode, _: i32, _: i32| got.push((c.to_vec(), m)),
+                    &mut |c: &[u8], m: &'static Mode, _| got.push((c.to_vec(), m)),
                     None,
                 );
                 for (c, m) in got {
@@ -415,7 +417,7 @@ fn a_vtx_that_changes_mode() {
             fe.push(
                 &a,
                 BANK,
-                &mut |c: &[u8], m: &'static Mode, _: i32, _: i32| got.push((c.to_vec(), m)),
+                &mut |c: &[u8], m: &'static Mode, _| got.push((c.to_vec(), m)),
                 None,
             );
             for (c, m) in got {
@@ -504,7 +506,8 @@ fn the_osd_arrives() {
 /// and so with the strips switched on and off at random.
 #[test]
 fn strips_add_up() {
-    const ROWS: i32 = 10;
+    const ROWS: usize = 10;
+    let strip = NonZeroUsize::new(ROWS);
     for &m in MODES.iter() {
         let mut o = opts(m, 1e6, 30.0);
         o.status = Some(vtx_byte(m));
@@ -512,27 +515,26 @@ fn strips_add_up() {
         let mut whole = FrontEnd::new(1e6, 8, Antennas::One, m.band);
         let mut strips = FrontEnd::new(1e6, 8, Antennas::One, m.band);
         let mut switched = FrontEnd::new(1e6, 8, Antennas::One, m.band);
-        strips.set_strips(ROWS);
+        strips.set_strips(strip);
         #[derive(Default)]
         struct Join {
             cells: Vec<u8>,
-            next_row: i32,
-            parts: i32,
-            gaps: i32,
-            short_strips: i32,
-            odd_cells: i32,
+            next_row: usize,
+            parts: usize,
+            gaps: usize,
+            short_strips: usize,
+            odd_cells: usize,
             frames: Vec<Vec<u8>>,
         }
-        let joining = |j: &mut Join, cells: &[u8], mode: &Mode, row0: i32, row1: i32| {
+        let joining = |j: &mut Join, cells: &[u8], mode: &Mode, rows: Range<usize>| {
             j.cells.extend_from_slice(cells);
             j.parts += 1;
-            j.gaps += (row0 != j.next_row) as i32;
-            j.short_strips += (row1 < mode.rows && row1 - row0 != ROWS) as i32;
-            j.odd_cells += (row1 < mode.rows
-                && cells.len() != (row1 - row0) as usize * mode.row_cells())
-                as i32;
-            j.next_row = if row1 == mode.rows { 0 } else { row1 };
-            if row1 == mode.rows {
+            j.gaps += usize::from(rows.start != j.next_row);
+            j.short_strips += usize::from(rows.end < mode.rows && rows.len() != ROWS);
+            j.odd_cells +=
+                usize::from(rows.end < mode.rows && cells.len() != rows.len() * mode.row_cells());
+            j.next_row = if rows.end == mode.rows { 0 } else { rows.end };
+            if rows.end == mode.rows {
                 let c = std::mem::take(&mut j.cells);
                 j.frames.push(c);
             }
@@ -549,8 +551,8 @@ fn strips_add_up() {
             whole.push(
                 &a,
                 CHUNK,
-                &mut |c: &[u8], _: &'static Mode, r0: i32, r1: i32| {
-                    assert!(r0 == 0 && r1 == m.rows);
+                &mut |c: &[u8], _: &'static Mode, rows| {
+                    assert!(rows == (0..m.rows));
                     frames0.push(c.to_vec());
                 },
                 None,
@@ -558,25 +560,17 @@ fn strips_add_up() {
             strips.push(
                 &a,
                 CHUNK,
-                &mut |c: &[u8], md: &'static Mode, r0: i32, r1: i32| {
-                    joining(&mut j1, c, md, r0, r1)
-                },
+                &mut |c: &[u8], md: &'static Mode, rows| joining(&mut j1, c, md, rows),
                 None,
             );
             rng = rng
                 .wrapping_mul(6364136223846793005)
                 .wrapping_add(1442695040888963407);
-            switched.set_strips(if !(rng >> 33).is_multiple_of(3) {
-                ROWS
-            } else {
-                0
-            });
+            switched.set_strips(strip.filter(|_| !(rng >> 33).is_multiple_of(3)));
             switched.push(
                 &a,
                 CHUNK,
-                &mut |c: &[u8], md: &'static Mode, r0: i32, r1: i32| {
-                    joining(&mut j2, c, md, r0, r1)
-                },
+                &mut |c: &[u8], md: &'static Mode, rows| joining(&mut j2, c, md, rows),
                 None,
             );
             done += CHUNK;
@@ -594,7 +588,7 @@ fn strips_add_up() {
         assert!(*whole.status().mode == *m);
         assert!(j1.frames == frames0, "{}", m.name);
         assert!(j2.frames == frames0, "{}", m.name);
-        assert!(j1.parts >= frames0.len() as i32 * (m.rows / ROWS));
+        assert!(j1.parts >= frames0.len() * (m.rows / ROWS));
         assert!(j1.gaps == 0 && j1.short_strips == 0 && j2.gaps == 0);
         assert!(j1.odd_cells == 0 && j2.odd_cells == 0);
     }
@@ -679,7 +673,7 @@ fn resampled_as_the_threads_have_it() {
         fe.push(
             &a,
             pairs,
-            &mut |c: &[u8], _: &'static Mode, _: i32, _: i32| direct.push(c.to_vec()),
+            &mut |c: &[u8], _: &'static Mode, _| direct.push(c.to_vec()),
             bb,
         );
         let (mut ra, mut rb) = (
@@ -701,7 +695,7 @@ fn resampled_as_the_threads_have_it() {
         };
         fe2.push_resampled(
             &y[..n],
-            &mut |c: &[u8], _: &'static Mode, _: i32, _: i32| threaded.push(c.to_vec()),
+            &mut |c: &[u8], _: &'static Mode, _| threaded.push(c.to_vec()),
             yb2,
         );
         assert!(direct.len() >= 9, "{ants:?}: {} frames", direct.len());

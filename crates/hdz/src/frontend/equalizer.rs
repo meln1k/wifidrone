@@ -14,6 +14,7 @@ use crate::mrc::Mrc;
 use crate::symbol_kind::{Shares, SymbolKinds};
 use crate::tables::{DATA_CELL, N, PILOT_SIGNS};
 use std::collections::VecDeque;
+use std::num::NonZeroUsize;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 use std::time::Instant;
@@ -103,8 +104,8 @@ impl Equalizer {
     }
 
     /// Low latency: a frame's rows go to on_frame every `rows` of them, with the symbol that completes them, and what
-    /// is left with its last; 0 (the default): the whole frame then. A frame started on schedule comes whole.
-    pub fn set_strips(&mut self, rows: i32) {
+    /// is left with its last; None (the default): the whole frame then. A frame started on schedule comes whole.
+    pub fn set_strips(&mut self, rows: Option<NonZeroUsize>) {
         self.framer.set_strips(rows);
     }
     /// Each cell's doubts worked out and given with it (doubt.rs; for `blocks::Hide`), from the next picture symbol.
@@ -224,14 +225,14 @@ impl Equalizer {
         if let Some(t0) = t0 {
             self.prof.equalize += t0.elapsed().as_secs_f64();
         }
-        if self.framer.told(self.dl.osd()) || rows.from == rows.to {
+        if self.framer.told(self.dl.osd()) || rows.is_empty() {
             return;
         }
         // a strip, or the frame whole: given on, unless the VTX itself says it is in a mode the decoder does not take
-        let (cells, m) = self.framer.cells(rows);
+        let (cells, m) = self.framer.cells(&rows);
         if undecoded_mode(self.dl.osd()).is_none() {
-            on_frame(cells, m, rows.from, rows.to);
-        } else if rows.to == m.rows {
+            on_frame(cells, m, rows.clone());
+        } else if rows.end == m.rows {
             self.shared.held.fetch_add(1, Relaxed);
         }
     }

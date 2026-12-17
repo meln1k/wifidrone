@@ -2,9 +2,9 @@
 
 use super::*;
 
-pub(super) const PR: usize = MAX_ROWS as usize;
-pub(super) const PY: usize = MAX_W as usize / 8;
-pub(super) const PC: usize = MAX_W as usize / 16;
+pub(super) const PR: usize = MAX_ROWS;
+pub(super) const PY: usize = MAX_W / 8;
+pub(super) const PC: usize = MAX_W / 16;
 
 /// A picture of any mode's size (its mode.rows x mode.w are used).
 #[derive(Clone)]
@@ -57,12 +57,12 @@ pub fn test_card(frame: i32, m: &Mode) -> Picture {
     ];
     let mut p = Picture::default();
     let (w, bar_rows, box_row) = (m.w, m.rows * 2 / 3, m.rows * 7 / 9);
-    let bx = (frame * 16) % (w - 64); // the box's left edge, px (on a colour block's edge)
+    let bx = (frame as usize * 16) % (w - 64); // the box's left edge, px (on a colour block's edge)
     for r in 0..m.rows {
         let mut x = 0;
         while x < w {
             let c = if r < bar_rows {
-                let rgb = BARS[7.min((x + 4) / (w / 8)) as usize];
+                let rgb = BARS[7.min((x + 4) / (w / 8))];
                 ycc(rgb[0], rgb[1], rgb[2])
             } else {
                 let in_box = r >= box_row && r < box_row + 8 && x >= bx && x < bx + 64;
@@ -76,17 +76,17 @@ pub fn test_card(frame: i32, m: &Mode) -> Picture {
                     cr: 0.0,
                 }
             };
-            p.y[r as usize][(x / 8) as usize] = c.y;
+            p.y[r][x / 8] = c.y;
             if x % 16 == 0 {
                 // the colour of a 16 px block: its two halves' mean (a bar's edge falls inside some)
                 let c2 = if r < bar_rows {
-                    let rgb = BARS[7.min((x + 12) / (w / 8)) as usize];
+                    let rgb = BARS[7.min((x + 12) / (w / 8))];
                     ycc(rgb[0], rgb[1], rgb[2])
                 } else {
                     c
                 };
-                p.cb[r as usize][(x / 16) as usize] = (c.cb + c2.cb) / 2.0;
-                p.cr[r as usize][(x / 16) as usize] = (c.cr + c2.cr) / 2.0;
+                p.cb[r][x / 16] = (c.cb + c2.cb) / 2.0;
+                p.cr[r][x / 16] = (c.cr + c2.cr) / 2.0;
             }
             x += 8;
         }
@@ -140,16 +140,12 @@ pub(super) fn put_block(bits: &[u8], n: usize, to: &mut [u8]) {
 pub fn encode(p: &Picture, m: &Mode, cells: &mut Vec<u8>) {
     cells.clear();
     cells.resize(m.stream(), 0);
-    let (luma, chroma, uc) = (
-        m.unit.luma() as usize,
-        m.unit.chroma() as usize,
-        m.unit.cells() as usize,
-    );
+    let (luma, chroma, uc) = (m.unit.luma(), m.unit.chroma(), m.unit.cells());
     let mut lb = [0u8; 92];
     let mut cb = [0u8; 40];
-    for r in 0..m.rows as usize {
-        for u in 0..m.units as usize {
-            let unit = &mut cells[(r * m.units as usize + u) * uc..][..uc];
+    for r in 0..m.rows {
+        for u in 0..m.units {
+            let unit = &mut cells[(r * m.units + u) * uc..][..uc];
             for j in 0..2 {
                 luma_bits(p.y[r][2 * u + j], &mut lb);
                 put_block(&lb, luma, &mut unit[luma * j..]);

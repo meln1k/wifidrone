@@ -64,7 +64,7 @@ impl Out {
     fn sink(self: &Arc<Self>) -> FrameSink {
         let out = self.clone();
         Arc::new(move |f: &watch::Frame| {
-            let (w, h) = (f.mode.w as usize, f.mode.h as usize);
+            let (w, h) = (f.mode.w, f.mode.h);
             if let Some(s) = &out.screen {
                 s.rows(w, h, f.y0, f.y1, &f.rgbx[f.y0 * w * 4..f.y1 * w * 4]);
             }
@@ -760,7 +760,7 @@ pub fn scan(bus: Option<i32>, port: Option<String>, stop: Arc<AtomicBool>) -> Re
         })
         .unwrap_or(Band::Wide);
         let mut fe = hdz::FrontEnd::new(shift, AVG_CYCLES, hdz::Antennas::One, band);
-        fe.push(&iq, pairs, &mut |_, _, _, _| {}, None);
+        fe.push(&iq, pairs, &mut |_, _, _| {}, None);
         let st = fe.status();
         let level = HdzLevel::look(&iq, None).read().a;
         eprintln!(

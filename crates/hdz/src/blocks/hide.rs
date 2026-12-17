@@ -14,7 +14,7 @@ pub const HIDE_AGREE: f32 = 20.0;
 /// An age that keeps nothing: no picture before it.
 pub const HIDE_NOTHING: u8 = 255;
 /// Units a row, and cells a unit, of any mode.
-pub const MAX_UNITS: usize = MAX_W as usize / 16;
+pub const MAX_UNITS: usize = MAX_W / 16;
 pub const MAX_UNIT_CELLS: usize = 66;
 
 /// Hiding what was received badly (fpvDROID's). Every block is coded alone, so a wrong bit spoils one block of one
@@ -87,7 +87,7 @@ pub struct HideState {
 
 impl Default for HideState {
     fn default() -> Self {
-        let n = MAX_ROWS as usize * MAX_UNITS;
+        let n = MAX_ROWS * MAX_UNITS;
         HideState {
             age: vec![HIDE_NOTHING; 4 * n],
             shown: vec![0; n * MAX_UNIT_CELLS],
@@ -103,15 +103,15 @@ impl HideState {
     }
     /// The Hide for `decode_rows` given `mode`'s rows from row0 on. A picture of another mode than the last has nothing
     /// before it.
-    pub fn from(&mut self, mode: &Mode, row0: i32, limit: f32, colour: f32) -> Hide<'_> {
+    pub fn from(&mut self, mode: &Mode, row0: usize, limit: f32, colour: f32) -> Hide<'_> {
         if self.mode != Some(mode.id) {
             self.clear();
             self.mode = Some(mode.id);
         }
-        let units = mode.units as usize;
-        let cells = mode.unit.cells() as usize;
-        let u0 = row0 as usize * units;
-        let u1 = mode.rows as usize * units;
+        let units = mode.units;
+        let cells = mode.unit.cells();
+        let u0 = row0 * units;
+        let u1 = mode.rows * units;
         Hide {
             age: &mut self.age[4 * u0..4 * u1],
             shown: &mut self.shown[cells * u0..cells * u1],

@@ -111,8 +111,7 @@ pub fn decode(o: Options, seconds: f64, ants: Ants, decoder_offset_hz: Option<f6
     let mut done = 0;
     while done < (seconds * FS) as usize {
         tx.next(&mut a, if two { Some(&mut b) } else { None }, BANK);
-        let mut on_frame =
-            |cells: &[u8], mode: &'static Mode, _: i32, _: i32| got.push((cells.to_vec(), mode));
+        let mut on_frame = |cells: &[u8], mode: &'static Mode, _| got.push((cells.to_vec(), mode));
         match ants {
             Ants::Combine => {
                 prep.process(&mut b, BANK);

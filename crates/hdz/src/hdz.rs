@@ -50,7 +50,7 @@ impl Decoder {
         fe.set_doubt(o.hide > 0.0);
         Decoder {
             fe,
-            rgbx: vec![0; (MAX_W * MAX_H * 4) as usize],
+            rgbx: vec![0; MAX_W * MAX_H * 4],
             hidden: (o.hide > 0.0).then(HideState::new),
             hide: o.hide,
             hide_colour: o.hide_colour,
@@ -69,8 +69,8 @@ impl Decoder {
     ) {
         let (rgbx, hidden, prof) = (&mut self.rgbx, &mut self.hidden, &mut self.prof);
         let (hide, hide_colour) = (self.hide, self.hide_colour);
-        let mut on_cells = |cells: &[u8], mode: &'static Mode, _: i32, _: i32| {
-            let n = (mode.w * mode.h * 4) as usize;
+        let mut on_cells = |cells: &[u8], mode: &'static Mode, _| {
+            let n = mode.w * mode.h * 4;
             let mut h = hidden.as_mut().map(|s| s.from(mode, 0, hide, hide_colour));
             decode_frame(mode, cells, &mut rgbx[..n], Some(&mut *prof), h.as_mut());
             on_frame(&rgbx[..n], mode);

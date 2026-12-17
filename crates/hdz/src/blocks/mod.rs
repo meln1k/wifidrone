@@ -12,6 +12,7 @@ use crate::f4::F4;
 use crate::frontend::Profile;
 use crate::mode::{Mode, Unit, MAX_ROWS, MAX_W};
 use crate::tables::{Lw, CDC_STEP, CFIELD, DC_STEP, LUMA_TAB, ZIGZAG};
+use std::ops::Range;
 use std::sync::OnceLock;
 use std::time::Instant;
 
@@ -185,7 +186,7 @@ fn rows_of<const LC: usize, const CC: usize, const W: usize, const HIDE: bool>(
 ) {
     let u_cells = 2 * (LC + CC);
     let n_cells = cells.len().min(mode.stream());
-    let (units, w) = (mode.units as usize, mode.w as usize);
+    let (units, w) = (mode.units, mode.w);
     let t = dct();
     let mut pad = [0u8; MAX_UNIT_CELLS];
     // one picture row of 8 lines; the colour at the luma's width
@@ -265,23 +266,22 @@ pub fn decode_frame(
     prof: Option<&mut Profile>,
     hide: Option<&mut Hide>,
 ) {
-    decode_rows(mode, cells, rgbx, 0, mode.rows, prof, hide);
+    decode_rows(mode, cells, rgbx, 0..mode.rows, prof, hide);
 }
 
-/// The same for picture rows row0 <= r < row1 only (8 lines each). `cells` begins at row 0 (as the frame's stream
-/// does); `rgbx` and `hide` begin at row0: row r's lines go to rgbx[(r - row0) x 8 lines]. Rows do not depend on each
+/// The same for picture `rows` only (8 lines each). `cells` begins at row 0 (as the frame's stream does); `rgbx` and
+/// `hide` begin at rows.start: row r's lines go to rgbx[(r - rows.start) x 8 lines]. Rows do not depend on each
 /// other, so threads may decode different rows of one frame at once (each with its part of the picture and of the
 /// Hide: `Hide::split_at_row`, `Hide::into_rows`).
 pub fn decode_rows(
     mode: &Mode,
     cells: &[u8],
     rgbx: &mut [u8],
-    row0: i32,
-    row1: i32,
+    rows: Range<usize>,
     prof: Option<&mut Profile>,
     hide: Option<&mut Hide>,
 ) {
-    let (r0, r1) = (row0 as usize, row1 as usize);
+    let (r0, r1) = (rows.start, rows.end);
     macro_rules! go {
         ($lc:literal, $cc:literal, $w:literal) => {
             if hide.is_some() {
@@ -313,7 +313,7 @@ mod tests {
                 Unit::Cells66 => 720,
             };
             assert!(m.w <= w);
-            assert!(m.unit.cells() as usize <= MAX_UNIT_CELLS);
+            assert!(m.unit.cells() <= MAX_UNIT_CELLS);
             assert_eq!(m.w % 8, 0);
         }
     }
@@ -329,7 +329,7 @@ mod tests {
                     .wrapping_add(1442695040888963407);
                 *c = (s >> 56) as u8;
             }
-            let mut rgbx = vec![0u8; (m.w * m.h * 4) as usize];
+            let mut rgbx = vec![0u8; m.w * m.h * 4];
             decode_frame(m, &cells, &mut rgbx, None, None);
             decode_frame(m, &cells[..1000], &mut rgbx, None, None);
             let mut st = HideState::new();

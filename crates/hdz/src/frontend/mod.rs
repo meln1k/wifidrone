@@ -23,14 +23,16 @@ use crate::complex::Cf;
 use crate::datalink::Osd;
 use crate::mode::{Mode, VtxMode, MODES};
 use crate::resample::Resampler;
+use std::num::NonZeroUsize;
+use std::ops::Range;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use sync::OwnSink;
-/// What the equalizer is given for a frame's picture rows row0 <= r < row1: their cells (one byte each: the four
-/// stream bits, doubt.rs's doubts above them), the VTX's mode, row0, row1.
-pub type FrameFn<'a> = dyn FnMut(&[u8], &'static Mode, i32, i32) + 'a;
+/// What the equalizer is given for some of a frame's picture rows: their cells (one byte each: the four stream bits,
+/// doubt.rs's doubts above them), the VTX's mode, the rows.
+pub type FrameFn<'a> = dyn FnMut(&[u8], &'static Mode, Range<usize>) + 'a;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Status {
@@ -328,7 +330,7 @@ impl FrontEnd {
     pub fn antennas(&self) -> Antennas {
         self.sync.antennas()
     }
-    pub fn set_strips(&mut self, rows: i32) {
+    pub fn set_strips(&mut self, rows: Option<NonZeroUsize>) {
         self.eq.set_strips(rows);
     }
     pub fn set_doubt(&mut self, on: bool) {

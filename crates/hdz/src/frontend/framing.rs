@@ -9,6 +9,8 @@ use crate::mode::{
     told_mode, Mode, PictureStart, VtxMode, HEADER_SPAN, MAX_STREAM, MODES, TAIL_END,
 };
 use crate::symbol_kind::Place;
+use std::num::NonZeroUsize;
+use std::ops::Range;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 
@@ -42,12 +44,8 @@ fn late_header(m: &Mode, gap: u64) -> bool {
 /// Frames started on schedule without their header being seen, in a row at most.
 const FLY_MAX: i32 = 30;
 
-/// Rows row0..row1 of the frame under way are ready to be given on (none when they are the same).
-#[derive(Clone, Copy, Default)]
-pub(super) struct Rows {
-    pub from: i32,
-    pub to: i32,
-}
+/// Picture rows of the frame under way ready to be given on (none when empty).
+pub(super) type Rows = Range<usize>;
 
 /// Where a symbol is to the frames.
 pub(super) enum Within {
@@ -89,9 +87,10 @@ pub(super) struct Framer {
     /// The frame's picture stream so far.
     cells: Vec<u8>,
     n_cells: usize,
-    strip_rows: i32,
+    /// Strips of this many rows (`set_strips`), or whole frames.
+    strip_rows: Option<NonZeroUsize>,
     /// Rows given on of the frame under way; the strip's symbols, and those of noise alone.
-    row_out: i32,
+    row_out: usize,
     strip_syms: i32,
     strip_noise: i32,
 }
@@ -119,14 +118,14 @@ impl Framer {
             told_packets: 0,
             cells: vec![0; MAX_STREAM + PIECE],
             n_cells: 0,
-            strip_rows: 0,
+            strip_rows: None,
             row_out: 0,
             strip_syms: 0,
             strip_noise: 0,
         }
     }
 
-    pub fn set_strips(&mut self, rows: i32) {
+    pub fn set_strips(&mut self, rows: Option<NonZeroUsize>) {
         self.strip_rows = rows;
     }
 
@@ -210,11 +209,11 @@ impl Framer {
         if self.n_cells < m.stream() && s != start + (m.frame + TAIL_END + 1) as u64 {
             // strips: the rows whose cells are all here, once there are enough and the frame has said its mode; a
             // strip of mostly noise is passed over
-            let rows = (self.n_cells / m.row_cells()) as i32;
-            if self.strip_rows <= 0
-                || !self.vtx_mode.frame_said()
-                || rows - self.row_out < self.strip_rows
-            {
+            let rows = self.n_cells / m.row_cells();
+            let Some(strip) = self.strip_rows else {
+                return Rows::default();
+            };
+            if !self.vtx_mode.frame_said() || rows - self.row_out < strip.get() {
                 return Rows::default();
             }
             let passed_over = 2 * self.strip_noise > self.strip_syms;
@@ -224,7 +223,7 @@ impl Framer {
             return if passed_over {
                 Rows::default()
             } else {
-                Rows { from, to: rows }
+                from..rows
             };
         }
         self.in_frame = false;
@@ -236,17 +235,14 @@ impl Framer {
             return Rows::default();
         }
         self.shared.frames.fetch_add(1, Relaxed);
-        Rows {
-            from: self.row_out,
-            to: m.rows,
-        }
+        self.row_out..m.rows
     }
 
     /// The rows' cells, and the mode they are of.
-    pub fn cells(&self, rows: Rows) -> (&[u8], &'static Mode) {
+    pub fn cells(&self, rows: &Rows) -> (&[u8], &'static Mode) {
         let m = self.vtx_mode.mode();
-        let from = rows.from as usize * m.row_cells();
-        let to = self.n_cells.min(rows.to as usize * m.row_cells());
+        let from = rows.start * m.row_cells();
+        let to = self.n_cells.min(rows.end * m.row_cells());
         (&self.cells[from..to.max(from)], m)
     }
 

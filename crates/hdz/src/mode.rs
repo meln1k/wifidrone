@@ -30,7 +30,7 @@ pub enum Unit {
     Cells66,
 }
 impl Unit {
-    pub const fn luma(self) -> i32 {
+    pub const fn luma(self) -> usize {
         match self {
             Unit::Cells62 => 22,
             Unit::Cells54 => 19,
@@ -38,14 +38,14 @@ impl Unit {
             Unit::Cells66 => 23,
         }
     }
-    pub const fn chroma(self) -> i32 {
+    pub const fn chroma(self) -> usize {
         match self {
             Unit::Cells62 => 9,
             Unit::Cells54 | Unit::Cells56 => 8,
             Unit::Cells66 => 10,
         }
     }
-    pub const fn cells(self) -> i32 {
+    pub const fn cells(self) -> usize {
         2 * (self.luma() + self.chroma())
     }
 }
@@ -92,11 +92,11 @@ pub struct Mode {
     pub picture_from: i32,
     /// ... measured on a real VTX's frames; if not, the first it may be (`PictureStart` learns the rest).
     pub measured: bool,
-    pub w: i32,
-    pub h: i32,
+    pub w: usize,
+    pub h: usize,
     /// Its rows of 8 lines, and units of 16 pixels in a row.
-    pub rows: i32,
-    pub units: i32,
+    pub rows: usize,
+    pub units: usize,
     pub unit: Unit,
     pub band: Band,
     pub shown: Aspect,
@@ -112,11 +112,11 @@ impl Eq for Mode {}
 impl Mode {
     /// Cells of a picture row.
     pub const fn row_cells(&self) -> usize {
-        self.units as usize * self.unit.cells() as usize
+        self.units * self.unit.cells()
     }
     /// Cells of a frame's picture.
     pub const fn stream(&self) -> usize {
-        self.rows as usize * self.row_cells()
+        self.rows * self.row_cells()
     }
     /// Symbols in long_every frames.
     pub const fn cycle(&self) -> i32 {
@@ -236,9 +236,9 @@ pub static MODES: [&Mode; 6] = [
 ];
 
 /// What holds a picture of any mode.
-pub const MAX_W: i32 = 1440;
-pub const MAX_H: i32 = 1080;
-pub const MAX_ROWS: i32 = 135;
+pub const MAX_W: usize = 1440;
+pub const MAX_H: usize = 1080;
+pub const MAX_ROWS: usize = 135;
 pub const MAX_STREAM: usize = 656_100;
 
 /// The one mode a front end of the band sees, when there is one (the narrow band's 540p60), else None.

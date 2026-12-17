@@ -13,6 +13,8 @@
 //! and never the adapter's deadline; a recording decoded as fast as it goes waits, and loses nothing. A watch is made
 //! for one carrier offset, band and use of the antennas: the caller makes another when one of those changes.
 
+use std::num::NonZeroUsize;
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -31,7 +33,7 @@ use hdz::FS;
 /// scattered-pilot cycles the front end's channel estimate averages
 pub const AVG_CYCLES: i32 = 8;
 /// picture rows (8 lines each) of a strip, ~2 ms of picture
-const STRIP_ROWS: i32 = 10;
+const STRIP_ROWS: NonZeroUsize = NonZeroUsize::new(10).unwrap();
 /// no samples for this long: the stream stalled, and the front end starts again with the next ones
 const STALL: Duration = Duration::from_millis(200);
 /// room ahead of antenna B's samples for its delay (AntennaPrep::process_ahead)
@@ -152,8 +154,7 @@ struct Batch {
 struct Cells {
     cells: Vec<u8>,
     mode: &'static Mode,
-    row0: i32,
-    row1: i32,
+    rows: Range<usize>,
 }
 
 /// How busy each thread is, and the frames decoded: both read over the last second.
@@ -523,7 +524,7 @@ fn equalize_loop(sh: &Shared) {
     let mut eq: Option<(u64, Equalizer)> = None;
     let mut link_packets = u64::MAX;
     let mut done: Vec<EqBatch> = Vec::new();
-    let mut on_cells = |cells: &[u8], mode: &'static Mode, row0: i32, row1: i32| {
+    let mut on_cells = |cells: &[u8], mode: &'static Mode, rows: Range<usize>| {
         let mut c = sh.cells.take();
         c.clear();
         c.extend_from_slice(cells);
@@ -532,15 +533,14 @@ fn equalize_loop(sh: &Shared) {
             Cells {
                 cells: c,
                 mode,
-                row0,
-                row1,
+                rows,
             },
             |ahead, next| {
-                if ahead.mode != next.mode || ahead.row1 != next.row0 {
+                if ahead.mode != next.mode || ahead.rows.end != next.rows.start {
                     return Err(next);
                 }
                 ahead.cells.extend_from_slice(&next.cells);
-                ahead.row1 = next.row1;
+                ahead.rows.end = next.rows.end;
                 sh.cells.give(next.cells);
                 Ok(())
             },
@@ -563,11 +563,7 @@ fn equalize_loop(sh: &Shared) {
         if b.gap {
             e.equalize_gap();
         }
-        e.set_strips(if sh.settings.strips.load(Relaxed) {
-            STRIP_ROWS
-        } else {
-            0
-        });
+        e.set_strips(sh.settings.strips.load(Relaxed).then_some(STRIP_ROWS));
         e.set_doubt(sh.settings.hide.load(Relaxed));
         e.equalize(b.syms, &mut on_cells, &mut done);
         if e.osd().packets != link_packets {
@@ -582,33 +578,39 @@ fn equalize_loop(sh: &Shared) {
 }
 
 fn decode_loop(sh: &Shared, sink: FrameSink) {
-    let mut pic = vec![0u8; hdz::mode::MAX_W as usize * hdz::mode::MAX_H as usize * 4];
+    let mut pic = vec![0u8; hdz::mode::MAX_W * hdz::mode::MAX_H * 4];
     let mut shape: Option<&'static Mode> = None;
     let mut hidden = HideState::new();
     let mut hiding = false;
     while let Ok(f) = sh.dq.pop(None) {
         let t = Instant::now();
         let m = f.mode;
-        let line = m.w as usize * 4;
+        let line = m.w * 4;
         if shape != Some(m) {
             // another mode: black until its rows come
-            pic[..line * m.h as usize].fill(0);
+            pic[..line * m.h].fill(0);
             shape = Some(m);
         }
-        let (y0, y1) = (8 * f.row0 as usize, 8 * f.row1 as usize);
+        let (y0, y1) = (8 * f.rows.start, 8 * f.rows.end);
         let hide = sh.settings.hide.load(Relaxed);
         if hide && !hiding {
             hidden.clear(); // what it kept is of pictures long gone
         }
         hiding = hide;
-        let rows = f.row1 - f.row0;
         let into = &mut pic[y0 * line..y1 * line];
-        let mut h =
-            hide.then(|| hidden.from(m, f.row0, hdz::blocks::HIDE_LIMIT, hdz::blocks::HIDE_COLOUR));
-        hdz::decode_rows(m, &f.cells, into, 0, rows, None, h.as_mut());
-        let finished = f.row1 == m.rows;
+        let mut h = hide.then(|| {
+            hidden.from(
+                m,
+                f.rows.start,
+                hdz::blocks::HIDE_LIMIT,
+                hdz::blocks::HIDE_COLOUR,
+            )
+        });
+        // the strip's cells begin at its first row
+        hdz::decode_rows(m, &f.cells, into, 0..f.rows.len(), None, h.as_mut());
+        let finished = f.rows.end == m.rows;
         sink(&Frame {
-            rgbx: &pic[..line * m.h as usize],
+            rgbx: &pic[..line * m.h],
             mode: m,
             y0,
             y1,
