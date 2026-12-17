@@ -4,5 +4,13 @@ description = "HDZero OFDM video decoder: 40 MS/s IQ in, RGBX frames out (Rust p
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [dependencies]
+
+[features]
+# The synthetic HDZero transmitter (port of fpvDROID's native/tools/hdz_tx.h), for test signals.
+tx = []
+
+[dev-dependencies]
+hdz = { path = ".", features = ["tx"] }
