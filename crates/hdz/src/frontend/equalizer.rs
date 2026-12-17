@@ -23,14 +23,13 @@ const UNREAD_EVERY: i32 = 64; // ... and again every so many while that goes on
 const GAIN_EVERY: u64 = 4; // symbols equalized by one working-out of the channel's gains (a pilot cycle)
 const BAD_SYM: f32 = 0.016; // constellation error (-18 dB) of a symbol that is noise
 
-/// Where an `EqIn` the equalizer still reads is: in a batch it holds (its sequence number) or in the one-thread
-/// front end's own ring (OWN_SEQ).
+/// Where an `EqIn` the equalizer still reads is: in a batch it holds (its sequence number), or in the one-thread
+/// front end's own ring (`seq` unused).
 #[derive(Clone, Copy)]
 pub(super) struct Loc {
     pub seq: u64,
     pub idx: u32,
 }
-pub(super) const OWN_SEQ: u64 = u64::MAX;
 
 #[derive(Clone, Copy)]
 struct Seen {
@@ -157,10 +156,10 @@ impl Equalizer {
 
     /// Batches were lost on the way: the frame in progress goes, the next start is awaited.
     pub fn equalize_gap(&mut self) {
-        self.eq_apply(EqKind::Unlock, 0);
+        self.eq_apply(EqKind::Unlock);
     }
 
-    pub(super) fn eq_apply(&mut self, k: EqKind, n: u32) {
+    pub(super) fn eq_apply(&mut self, k: EqKind) {
         self.framer.broken(k != EqKind::Lock); // (a move: the frame the missing samples cut is lost)
         self.unread = 0;
         self.kinds.reset();
@@ -174,12 +173,10 @@ impl Equalizer {
             self.shared.set_signal(1, 0.0);
         }
         // the equalizer's word that it cannot read the symbols: from a lock's 100th symbol on, from a move's first
-        self.unread_from = if k == EqKind::Moved {
-            0
-        } else {
-            (ACQ_SYMS / 2) as u64
+        (self.unread_from, self.eq_move) = match k {
+            EqKind::Moved(n) => (0, n),
+            _ => ((ACQ_SYMS / 2) as u64, 0),
         };
-        self.eq_move = n;
         self.read_run = 0;
     }
 
@@ -194,7 +191,7 @@ impl Equalizer {
         timed: bool,
     ) {
         if inp.kind != EqKind::Symbol {
-            return self.eq_apply(inp.kind, inp.sym as u32);
+            return self.eq_apply(inp.kind);
         }
         let ns = self.seen.len() as u64;
         self.seen[(inp.sym % ns) as usize] = Seen {
@@ -427,9 +424,8 @@ impl Equalizer {
         if picture {
             // the picture symbols' constellation error
             let err = e.err as f64 / na as f64;
-            let a = f64::from_bits(self.shared.evm_acc.load(Relaxed));
-            let v = if a >= 0.0 { a + (err - a) / 256.0 } else { err };
-            self.shared.evm_acc.store(v.to_bits(), Relaxed);
+            let mut evm = self.shared.evm.lock().unwrap();
+            *evm = Some(evm.map_or(err, |a| a + (err - a) / 256.0));
         }
         let noise = SymbolKinds::noise_alone(&e.shares);
         let bad = e.err > BAD_SYM * na as f32;

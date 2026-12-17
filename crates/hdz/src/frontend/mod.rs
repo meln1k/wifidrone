@@ -24,7 +24,7 @@ use crate::datalink::Osd;
 use crate::mode::{Mode, VtxMode, MODES};
 use crate::resample::Resampler;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use sync::OwnSink;
@@ -88,8 +88,8 @@ pub enum EqKind {
     Symbol,
     Lock,
     Unlock,
-    /// The window moved onto the symbols again after missing samples (`sym`: the how-manyth time).
-    Moved,
+    /// The window moved onto the symbols again after missing samples, for the how-manyth time.
+    Moved(u32),
 }
 
 /// What the equalizer takes per symbol: the band of symbol `sym` as the sync side wrote it, and for the symbol half a
@@ -176,7 +176,8 @@ struct Shared {
     frames: AtomicU64,
     dropped: AtomicU64,
     held: AtomicU64,
-    evm_acc: AtomicU64,
+    /// The picture symbols' constellation error, a running mean (None: none yet).
+    evm: Mutex<Option<f64>>,
     signal: [AtomicU32; 2],
     shown_mode: AtomicU8,
     prefix_asks: AtomicU32,
@@ -189,7 +190,7 @@ impl Shared {
             frames: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
             held: AtomicU64::new(0),
-            evm_acc: AtomicU64::new((-1f64).to_bits()),
+            evm: Mutex::new(None),
             signal: [AtomicU32::new(0), AtomicU32::new(0)],
             shown_mode: AtomicU8::new(mode.id),
             prefix_asks: AtomicU32::new(0),

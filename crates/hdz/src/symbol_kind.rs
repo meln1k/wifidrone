@@ -117,7 +117,7 @@ impl SymbolKinds {
     /// is LOUD x the symbols around it.
     pub fn faded_picture(&self, s: u64, share: f32) -> bool {
         let loud = self.loudness(s);
-        share >= MIN && (0.0..LOUD).contains(&loud)
+        share >= MIN && loud.is_some_and(|l| l < LOUD)
     }
 
     /// Whether symbol s, inside a frame, brings picture cells: first by how its cells lie, then by the share's line
@@ -134,10 +134,10 @@ impl SymbolKinds {
         }
         let loud = self.loudness(s);
         let on_axes = c.axes > AXES_ON;
-        if on_axes && loud >= LOUD_AXES {
+        if on_axes && loud.is_some_and(|l| l >= LOUD_AXES) {
             return false;
         }
-        if (on_axes || loud >= LOUDER)
+        if (on_axes || loud.is_some_and(|l| l >= LOUDER))
             && c.inner.min(own()) - self.line() < if on_axes { NEAR } else { FAR }
         {
             return false;
@@ -146,10 +146,10 @@ impl SymbolKinds {
     }
 
     /// How loud symbol s came against the symbols around it: its power over the mean of the middle two of the four
-    /// (two each side); < 0: not known.
-    pub fn loudness(&self, s: u64) -> f32 {
+    /// (two each side); None: not known.
+    pub fn loudness(&self, s: u64) -> Option<f32> {
         if s < 2 {
-            return -1.0;
+            return None;
         }
         let mut around = [
             self.power(s - 2),
@@ -162,9 +162,9 @@ impl SymbolKinds {
         let mid = 0.5 * (around[1] + around[2]);
         #[allow(clippy::neg_cmp_op_on_partial_ord)] // !(a < b): true for NaN, unlike a >= b
         if me < 0.0 || around[0] < 0.0 || !(mid > 0.0) {
-            -1.0
+            None
         } else {
-            me / mid
+            Some(me / mid)
         }
     }
 

@@ -1,4 +1,4 @@
-use super::equalizer::{Equalizer, Loc, OWN_SEQ};
+use super::equalizer::{Equalizer, Loc};
 use super::fastmath::{atan2_fast, sincos_fast, wrap, wrap_fast};
 use super::layout::lay;
 use super::prefix::{corr_add, PrefixSums};
@@ -56,7 +56,7 @@ fn band_of(inp: &EqIn, x: usize) -> &[Cf; NB] {
 /// Where the sync side puts each symbol (and lock, unlock, move): into a batch, or straight to the equalizer.
 pub(super) trait Sink {
     const OWN: bool;
-    fn event(&mut self, k: EqKind, n: u32);
+    fn event(&mut self, k: EqKind);
     fn slot(&mut self, sym: u64) -> &mut EqIn;
     fn done(&mut self, sym: u64);
 }
@@ -64,10 +64,8 @@ pub(super) trait Sink {
 struct BatchSink<'a>(&'a mut EqBatch);
 impl Sink for BatchSink<'_> {
     const OWN: bool = false;
-    fn event(&mut self, k: EqKind, n: u32) {
-        let e = self.0.next();
-        e.kind = k;
-        e.sym = n as u64;
+    fn event(&mut self, k: EqKind) {
+        self.0.next().kind = k;
     }
     fn slot(&mut self, _sym: u64) -> &mut EqIn {
         self.0.next()
@@ -82,8 +80,8 @@ pub(super) struct OwnSink<'a, 'f> {
 }
 impl Sink for OwnSink<'_, '_> {
     const OWN: bool = true;
-    fn event(&mut self, k: EqKind, n: u32) {
-        self.eq.eq_apply(k, n);
+    fn event(&mut self, k: EqKind) {
+        self.eq.eq_apply(k);
     }
     fn slot(&mut self, sym: u64) -> &mut EqIn {
         let n = self.own.len() as u64;
@@ -92,7 +90,7 @@ impl Sink for OwnSink<'_, '_> {
     fn done(&mut self, sym: u64) {
         let n = self.own.len() as u64;
         let here = Loc {
-            seq: OWN_SEQ,
+            seq: 0, // (one ring: no batches)
             idx: (sym % n) as u32,
         };
         let own = &*self.own;
@@ -138,7 +136,8 @@ pub struct FrontEndSync {
     ph_votes: [f32; 4],
     h2_sum: [[Cd; NC]; 2],
     h2_cnt: [i32; NC],
-    noise: [f32; 2],
+    /// Each antenna's noise on the empty carriers, a running mean (None: none yet).
+    noise: [Option<f32>; 2],
     fft_buf: Vec<Cf>,
     fr: Vec<f32>,
     fi: Vec<f32>,
@@ -204,7 +203,7 @@ impl FrontEndSync {
             ph_votes: [0.0; 4],
             h2_sum: [[Cd::default(); NC]; 2],
             h2_cnt: [0; NC],
-            noise: [0.0; 2],
+            noise: [None; 2],
             fft_buf: vec![Cf::default(); N],
             fr: vec![0.0; N],
             fi: vec![0.0; N],
@@ -401,9 +400,9 @@ impl FrontEndSync {
         self.nco_at = a as f64;
         self.nco_phase = 0.0;
         self.fresh_symbols();
-        self.noise = [-1.0; 2];
+        self.noise = [None; 2];
         self.lock_moves = self.moves;
-        sink.event(EqKind::Lock, 0);
+        sink.event(EqKind::Lock);
         true
     }
 
@@ -428,12 +427,12 @@ impl FrontEndSync {
         self.sym_t = self.sym_t.floor() + mv as f64;
         self.fresh_symbols();
         self.moves += 1;
-        sink.event(EqKind::Moved, self.moves);
+        sink.event(EqKind::Moved(self.moves));
         true
     }
 
     fn unlock<S: Sink>(&mut self, sink: &mut S) {
-        sink.event(EqKind::Unlock, 0);
+        sink.event(EqKind::Unlock);
         self.locked = false;
         self.acq_from = self.sym_t.max(0.0) as u64;
     }
@@ -719,12 +718,10 @@ impl FrontEndSync {
                 pw += band_of(inp, x)[bin(k) as usize - B0].norm();
             }
             pw /= l.empty.len() as f32;
-            let nz = self.noise[x];
-            self.noise[x] = if nz < 0.0 {
-                pw
-            } else {
-                nz + (pw - nz) * (1.0 / 64.0)
-            };
+            self.noise[x] = Some(match self.noise[x] {
+                None => pw,
+                Some(nz) => nz + (pw - nz) * (1.0 / 64.0),
+            });
         }
     }
 
@@ -841,19 +838,19 @@ impl FrontEndSync {
                 inp.h2r_b[n] = self.h2_sum[1][n].re as f32;
                 inp.h2i_b[n] = self.h2_sum[1][n].im as f32;
             }
-            inp.noise = self.noise;
+            inp.noise = self.noise.map(|n| n.unwrap_or(0.0)); // (both set by now: update_noise came first)
         }
         out
     }
 
     /// The front end's status (the sync side's thread).
     pub fn status(&self) -> Status {
-        let evm = f64::from_bits(self.shared.evm_acc.load(Relaxed));
+        let evm = *self.shared.evm.lock().unwrap();
         let mut st = Status {
             locked: self.locked,
             carrier_hz: self.carrier_hz(),
             clock_ppm: self.drift / T as f64 * 1e6,
-            evm_db: if evm >= 0.0 { 10.0 * evm.log10() } else { 0.0 },
+            evm_db: evm.map_or(0.0, |e| 10.0 * e.log10()),
             frames: self.shared.frames.load(Relaxed),
             dropped: self.shared.dropped.load(Relaxed),
             held: self.shared.held.load(Relaxed),
@@ -862,11 +859,10 @@ impl FrontEndSync {
             mode: MODES[self.shared.shown_mode.load(Relaxed) as usize],
         };
         for x in 0..self.ants {
-            let (sg, n) = (self.shared.signal(x), self.noise[x]);
-            st.ant_snr_db[x] = if self.locked && sg > 0.0 && n > 0.0 {
-                10.0 * (sg / n).log10()
-            } else {
-                0.0
+            let sg = self.shared.signal(x);
+            st.ant_snr_db[x] = match self.noise[x] {
+                Some(n) if self.locked && sg > 0.0 && n > 0.0 => 10.0 * (sg / n).log10(),
+                _ => 0.0,
             };
         }
         st
