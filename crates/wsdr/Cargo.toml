@@ -4,6 +4,7 @@ description = "Safe Rust bindings to wifi-sdr's Receiver (RTL8812BU as an SDR), 
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 links = "wsdrcore"
 
 [dependencies]
