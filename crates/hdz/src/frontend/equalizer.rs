@@ -1,4 +1,4 @@
-use super::framing::{any_cycle, frames_in, late_header, whole_frames};
+use super::framing::{Framer, Rows, Within};
 use super::layout::{lay, PIECE};
 use super::{EqBatch, EqIn, EqKind, FrameFn, Profile, Shared, ACQ_SYMS};
 use crate::band::Band;
@@ -10,18 +10,15 @@ use crate::channel::channel_gain;
 use crate::complex::Cf;
 use crate::datalink::{DataLink, Osd};
 use crate::doubt::{add_doubts, CarrierNoise};
-use crate::mode::{
-    told_mode, undecoded_mode, PictureStart, VtxMode, HEADER_SPAN, MAX_STREAM, TAIL_END,
-};
+use crate::mode::undecoded_mode;
 use crate::mrc::Mrc;
-use crate::symbol_kind::{Place, Shares, SymbolKinds};
+use crate::symbol_kind::{Shares, SymbolKinds};
 use crate::tables::{DATA_CELL, N, PILOT_SIGNS};
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 use std::time::Instant;
 
-const FLY_MAX: i32 = 30; // frames started on schedule without their header being seen
 const UNREAD: i32 = 8; // symbols in a row the equalizer cannot read before the cyclic prefix is asked ...
 const UNREAD_EVERY: i32 = 64; // ... and again every so many while that goes on
 const GAIN_EVERY: u64 = 4; // symbols equalized by one working-out of the channel's gains (a pilot cycle)
@@ -53,12 +50,6 @@ struct Equalized {
     t_own: f32,
 }
 
-#[derive(Clone, Copy, Default)]
-struct Rows {
-    from: i32,
-    to: i32,
-}
-
 /// One antenna's channel as channel_gain leaves it, kept between the symbols that share it.
 struct Gain {
     amp: [f32; NC + 1],
@@ -88,34 +79,13 @@ pub struct Equalizer {
     eq: Vec<Cf>,
     pow_avg: f64,
     kinds: SymbolKinds,
-    special_run: i32,
+    framer: Framer,
     seen: Vec<Seen>,
     held: VecDeque<(u64, EqBatch)>,
     next_seq: u64,
     gain_ok: bool,
-    in_frame: bool,
     doubt: bool,
-    frame_start: u64,
-    have_start: bool,
-    vtx_mode: VtxMode,
-    picture: PictureStart,
-    cycle: u32,
-    fly: i32,
-    rhythm: bool,
-    have_odd: bool,
-    odd_start: u64,
-    frame_sched: bool,
-    frame_syms: i32,
-    frame_bad: i32,
-    frame_noise: i32,
-    told_packets: u64,
     gain: Box<[Gain; 2]>,
-    cells: Vec<u8>,
-    n_cells: usize,
-    strip_rows: i32,
-    row_out: i32,
-    strip_syms: i32,
-    strip_noise: i32,
     dl: DataLink,
     pub(super) prof: Profile,
     unread: i32,
@@ -131,42 +101,19 @@ impl Equalizer {
     pub(super) fn new(avg_cycles: i32, band: Band, shared: Arc<Shared>) -> Self {
         let avg = 4 * avg_cycles.max(1) as usize;
         let look = avg / 2 - 1;
-        let vtx_mode = VtxMode::new(band);
-        let picture = PictureStart::new(vtx_mode.mode());
         Equalizer {
             band,
             look,
             eq: vec![Cf::default(); N],
             pow_avg: 0.0,
             kinds: SymbolKinds::new(look),
-            special_run: 0,
+            framer: Framer::new(band, shared.clone()),
             seen: vec![Seen { loc: None, sym: 0 }; look + 1],
             held: VecDeque::new(),
             next_seq: 0,
             gain_ok: false,
-            in_frame: false,
             doubt: false,
-            frame_start: 0,
-            have_start: false,
-            vtx_mode,
-            picture,
-            cycle: 0x7f,
-            fly: 0,
-            rhythm: false,
-            have_odd: false,
-            odd_start: 0,
-            frame_sched: false,
-            frame_syms: 0,
-            frame_bad: 0,
-            frame_noise: 0,
-            told_packets: 0,
             gain: Box::default(),
-            cells: vec![0; MAX_STREAM + PIECE],
-            n_cells: 0,
-            strip_rows: 0,
-            row_out: 0,
-            strip_syms: 0,
-            strip_noise: 0,
             dl: DataLink::new(),
             prof: Profile::default(),
             unread: 0,
@@ -182,7 +129,7 @@ impl Equalizer {
     /// Low latency: a frame's rows go to on_frame every `rows` of them, with the symbol that completes them, and what
     /// is left with its last; 0 (the default): the whole frame then. A frame started on schedule comes whole.
     pub fn set_strips(&mut self, rows: i32) {
-        self.strip_rows = rows;
+        self.framer.set_strips(rows);
     }
     /// Each cell's doubts worked out and given with it (doubt.rs; for `blocks::Hide`), from the next picture symbol.
     /// They cost the equalizer about a fifth more.
@@ -237,19 +184,9 @@ impl Equalizer {
     }
 
     pub(super) fn eq_apply(&mut self, k: EqKind, n: u32) {
-        if k != EqKind::Lock && self.in_frame {
-            self.shared.dropped.fetch_add(1, Relaxed); // (a move: the frame the missing samples cut)
-        }
-        self.in_frame = false;
-        self.special_run = 0;
+        self.framer.broken(k != EqKind::Lock); // (a move: the frame the missing samples cut is lost)
         self.unread = 0;
-        self.have_start = false;
-        self.have_odd = false;
-        self.rhythm = false;
-        self.cycle = any_cycle(self.vtx_mode.mode());
-        self.fly = 0;
         self.kinds.reset();
-        self.vtx_mode.stream_broken();
         for s in &mut self.seen {
             s.loc = None;
         }
@@ -314,147 +251,16 @@ impl Equalizer {
         if let Some(t0) = t0 {
             self.prof.equalize += t0.elapsed().as_secs_f64();
         }
-        if self.told_by_status() || rows.from == rows.to {
+        if self.framer.told(self.dl.osd()) || rows.from == rows.to {
             return;
         }
         // a strip, or the frame whole: given on, unless the VTX itself says it is in a mode the decoder does not take
-        let m = self.vtx_mode.mode();
-        let from = rows.from as usize * m.row_cells();
-        let to = self.n_cells.min(rows.to as usize * m.row_cells());
+        let (cells, m) = self.framer.cells(rows);
         if undecoded_mode(self.dl.osd()).is_none() {
-            on_frame(&self.cells[from..to.max(from)], m, rows.from, rows.to);
+            on_frame(cells, m, rows.from, rows.to);
         } else if rows.to == m.rows {
             self.shared.held.fetch_add(1, Relaxed);
         }
-    }
-
-    /// Begins the frame that starts 15 symbols before s, if one does: s ends its header (a run of 13 of the header's
-    /// kind), or no header shows and a frame is due there on schedule (one place left in the mode's cycle of long
-    /// frames, FLY_MAX frames in a row at most, the last frame read having said the mode). A header that ends a symbol
-    /// after a frame was begun on schedule is that frame's. Once the frames' rhythm is known, a header where no frame
-    /// can begin begins nothing unless the header before it was such one too and this one is whole frames after it;
-    /// one late against the rhythm by no more than a header can be seen late is its frame's own.
-    fn start_frame(&mut self, s: u64, picture: bool) {
-        self.special_run = if picture { 0 } else { self.special_run + 1 };
-        let m = self.vtx_mode.mode();
-        let (le, cyc) = (m.long_every, m.cycle());
-        let start = s.wrapping_sub(15);
-        let gap = if self.have_start {
-            start.wrapping_sub(self.frame_start)
-        } else {
-            0
-        };
-        let mut seen = self.special_run == 13 && s >= 15;
-        if seen && self.have_start && gap < self.own_span() {
-            // that frame's own
-            if gap == 1 && self.in_frame && self.frame_sched {
-                self.frame_sched = false;
-                self.fly = 0;
-            }
-            return;
-        }
-        let fits = whole_frames(gap, self.band);
-        let mut moved = false;
-        if seen && self.rhythm && !fits && gap < 64 * cyc as u64 {
-            if late_header(m, gap) {
-                seen = false;
-            } else {
-                moved =
-                    self.have_odd && whole_frames(start.wrapping_sub(self.odd_start), self.band);
-                seen = moved;
-                self.have_odd = true;
-                self.odd_start = start;
-            }
-        }
-        let known = self.cycle & self.cycle.wrapping_sub(1) == 0;
-        let due = !seen
-            && known
-            && self.vtx_mode.agreed()
-            && self.fly < FLY_MAX
-            && s == self.frame_start
-                + m.frame as u64
-                + (self.cycle == 1u32 << (le - 1)) as u64
-                + 15;
-        if !seen && !due {
-            return;
-        }
-        if self.vtx_mode.frame_begins(seen, gap) {
-            // the VTX's mode is another now, and this frame the first laid out by it
-            self.mode_changed();
-        } else {
-            let (n, longs) = frames_in(m, gap);
-            let mut next = 0u32;
-            for c in 0..le {
-                if (self.cycle >> c) & 1 != 0 && (c as i64 + n) / le as i64 == longs {
-                    next |= 1u32 << ((c as i64 + n) % le as i64);
-                }
-            }
-            self.cycle = if self.have_start && gap < 64 * cyc as u64 && next != 0 {
-                next
-            } else {
-                any_cycle(m)
-            };
-        }
-        self.have_odd = false;
-        if !due {
-            self.rhythm = fits || moved;
-        }
-        self.fly = if due { self.fly + 1 } else { 0 };
-        self.frame_sched = due;
-        self.frame_syms = 0;
-        self.frame_bad = 0;
-        self.frame_noise = 0;
-        self.picture.frame_begins(seen);
-        if self.in_frame {
-            self.shared.dropped.fetch_add(1, Relaxed);
-        }
-        self.in_frame = true;
-        self.have_start = true;
-        self.frame_start = start;
-        self.n_cells = 0;
-        self.row_out = 0;
-        self.strip_syms = 0;
-        self.strip_noise = 0;
-    }
-
-    /// The symbols after the last frame's start within which a header seen is that frame's own: HEADER_SPAN, or all
-    /// its picture when the frame has said the VTX's mode by the run of the header's kind after its header.
-    fn own_span(&self) -> u64 {
-        let m = self.vtx_mode.mode();
-        if self.vtx_mode.frame_says_long_header() {
-            (m.frame - (m.picture_from - 16)) as u64
-        } else {
-            HEADER_SPAN as u64
-        }
-    }
-
-    /// The VTX's status packets name its mode: the frames go by it from the first two in a row on. True when they
-    /// changed the mode. (Looked at once a packet.)
-    fn told_by_status(&mut self) -> bool {
-        let o = self.dl.osd();
-        if o.packets == self.told_packets {
-            return false;
-        }
-        self.told_packets = o.packets;
-        let Some(t) = told_mode(o, self.band) else {
-            return false;
-        };
-        if !self.vtx_mode.told(t) {
-            return false;
-        }
-        if self.in_frame {
-            self.in_frame = false;
-            self.shared.dropped.fetch_add(1, Relaxed);
-        }
-        self.mode_changed();
-        true
-    }
-
-    fn mode_changed(&mut self) {
-        let m = self.vtx_mode.mode();
-        self.cycle = any_cycle(m);
-        self.shared.shown_mode.store(m.id, Relaxed);
-        self.picture.mode(m);
     }
 
     #[allow(clippy::type_complexity)]
@@ -679,6 +485,8 @@ impl Equalizer {
         }
     }
 
+    /// The equalized symbol s (of pilot phase ph) to the frames: its cells taken when they are the frame's. Returns
+    /// the rows it makes ready.
     fn frame_symbol(&mut self, s: u64, ph: usize, e: &Equalized) -> Rows {
         let na = lay().n_all_data;
         let picture = self.kinds.picture(s, &e.shares);
@@ -689,88 +497,32 @@ impl Equalizer {
             let v = if a >= 0.0 { a + (err - a) / 256.0 } else { err };
             self.shared.evm_acc.store(v.to_bits(), Relaxed);
         }
-        // frames: each from its header, then the picture symbols' cells, on into the next frame's picture symbols
-        // before its header
-        self.start_frame(s, picture);
-        // a frame whose header was seen says its mode by its symbol 26 or 50: one that says another is given up there
-        if self.in_frame
-            && !self.frame_sched
-            && !self.vtx_mode.symbol((s - self.frame_start) as i32, picture)
-        {
-            self.in_frame = false;
-            self.shared.dropped.fetch_add(1, Relaxed);
-        }
-        let m = self.vtx_mode.mode();
-        if !self.in_frame || s < self.frame_start + m.picture_from as u64 {
-            return Rows::default();
-        }
         let noise = SymbolKinds::noise_alone(&e.shares);
-        self.frame_syms += 1;
-        self.frame_bad += (e.err > BAD_SYM * na as f32) as i32;
-        self.frame_noise += noise as i32;
-        self.strip_syms += 1;
-        self.strip_noise += noise as i32;
-        self.picture
-            .symbol((s - self.frame_start) as i32, picture, self.kinds.quiet());
-        // cells from a picture symbol, and from one a fade has pushed under the line, inside the frame's own picture
-        let at = if !self.picture.begun() {
-            Place::Before
-        } else if s + 2 < self.frame_start + m.frame as u64 {
-            Place::Inside
-        } else {
-            Place::End
+        let bad = e.err > BAD_SYM * na as f32;
+        let Within::Picture(at) = self
+            .framer
+            .symbol(s, picture, self.kinds.quiet(), noise, bad)
+        else {
+            return Rows::default();
         };
-        if s >= self.frame_start + self.picture.from() as u64
-            && self
+        if let Some(at) = at {
+            if self
                 .kinds
                 .picture_cells(s, &e.shares, at, || self.own_share(e))
-        {
-            if self.doubt {
-                self.take_cells::<true>(ph, &e.scale, e.err);
-            } else {
-                self.take_cells::<false>(ph, &e.scale, e.err);
-            }
-        }
-        // the frame is whole when its stream is, normally in the next frame's symbol TAIL_END; one whose cells a fade
-        // cut short goes when that one is past, the rest of its stream zero
-        if self.n_cells < m.stream() && s != self.frame_start + (m.frame + TAIL_END + 1) as u64 {
-            // strips: the rows whose cells are all here, once there are enough and the frame has said its mode; a
-            // strip of mostly noise is passed over
-            let rows = (self.n_cells / m.row_cells()) as i32;
-            if self.strip_rows <= 0
-                || !self.vtx_mode.frame_said()
-                || rows - self.row_out < self.strip_rows
             {
-                return Rows::default();
+                if self.doubt {
+                    self.take_cells::<true>(ph, &e.scale, e.err);
+                } else {
+                    self.take_cells::<false>(ph, &e.scale, e.err);
+                }
             }
-            let passed_over = 2 * self.strip_noise > self.strip_syms;
-            self.strip_syms = 0;
-            self.strip_noise = 0;
-            let from = std::mem::replace(&mut self.row_out, rows);
-            return if passed_over {
-                Rows::default()
-            } else {
-                Rows { from, to: rows }
-            };
         }
-        self.in_frame = false;
-        // started without a header and mostly noise, or noise alone with a header: the last picture stays instead
-        if (self.frame_sched && 2 * self.frame_bad > self.frame_syms)
-            || 2 * self.frame_noise > self.frame_syms
-        {
-            self.shared.dropped.fetch_add(1, Relaxed);
-            return Rows::default();
-        }
-        self.shared.frames.fetch_add(1, Relaxed);
-        Rows {
-            from: self.row_out,
-            to: m.rows,
-        }
+        self.framer.end_symbol(s)
     }
 
     /// The symbol in eq is a picture symbol: its cells onto the frame's. Decisions as the four stream bits, XORed
-    /// with the pattern, for every carrier (no branches), with set_doubt each cell's doubts above its bits; then this
-    /// pilot phase's data cells of them, from the highest carrier down, a piece of neighbouring carriers at a time.
+    /// with the pattern, for every carrier (no branches), with set_doubt each cell's doubts above its bits; then the
+    /// framer takes this pilot phase's data cells of them.
     fn take_cells<const DOUBT: bool>(&mut self, ph: usize, scale: &[f32; 2], err: f32) {
         let l = lay();
         let mut c = [0u8; NB + PIECE]; // carrier j's at [END - 1 - j]; the last piece is read on past them
@@ -797,16 +549,6 @@ impl Equalizer {
                 &mut c,
             );
         }
-        let n = l.c.n_cell[ph].min(self.vtx_mode.mode().stream() - self.n_cells);
-        let out = &mut self.cells[self.n_cells..];
-        let mut done = 0;
-        for &(from, len) in &l.piece[ph] {
-            if done >= n {
-                break;
-            }
-            out[done..done + PIECE].copy_from_slice(&c[from as usize..from as usize + PIECE]);
-            done += len as usize;
-        }
-        self.n_cells += n;
+        self.framer.take(ph, &c);
     }
 }
