@@ -4,7 +4,7 @@
 use crate::band::Band;
 use crate::blocks::{decode_frame, HideState, HIDE_COLOUR};
 use crate::datalink::Osd;
-use crate::frontend::{FrontEnd, Profile, Status};
+use crate::frontend::{Antennas, FrontEnd, Profile, Status};
 use crate::mode::{Mode, MAX_H, MAX_W};
 
 #[derive(Clone, Copy, Debug)]
@@ -13,8 +13,8 @@ pub struct DecoderOptions {
     pub offset_hz: f64,
     /// Scattered-pilot cycles the channel estimate averages.
     pub avg_cycles: i32,
-    /// 2: push takes the second antenna's samples too (`FrontEnd`).
-    pub antennas: i32,
+    /// Two: push takes the second antenna's samples too (`FrontEnd`).
+    pub antennas: Antennas,
     pub band: Band,
     /// Blocks received badly shown as they were before (`blocks::Hide`: its limit); 0: none.
     pub hide: f32,
@@ -27,7 +27,7 @@ impl Default for DecoderOptions {
         DecoderOptions {
             offset_hz: -1.98e6,
             avg_cycles: 8,
-            antennas: 1,
+            antennas: Antennas::One,
             band: Band::Wide,
             hide: 0.0,
             hide_colour: HIDE_COLOUR,

@@ -2,7 +2,9 @@ use super::equalizer::{Equalizer, Loc};
 use super::fastmath::{atan2_fast, sincos_fast, wrap, wrap_fast};
 use super::layout::lay;
 use super::prefix::{corr_add, PrefixSums};
-use super::{EqBatch, EqIn, EqKind, FrameFn, Profile, Shared, Status, ACQ_SYMS, PUSH_PAIRS};
+use super::{
+    Antennas, EqBatch, EqIn, EqKind, FrameFn, Profile, Shared, Status, ACQ_SYMS, PUSH_PAIRS,
+};
 use crate::band::{msps, Band};
 use crate::carriers::{bin, carrier, B0, N_BAND as NB, N_COMB as NC, N_PILOTS, QUARTER};
 use crate::complex::{Cd, Cf};
@@ -42,15 +44,6 @@ enum Prefix {
     Moved,
     /// they are lost: lock again
     Lost,
-}
-
-/// Antenna x's band of an EqIn.
-fn band_of(inp: &EqIn, x: usize) -> &[Cf; NB] {
-    if x == 0 {
-        &inp.band
-    } else {
-        &inp.band_b
-    }
 }
 
 /// Where the sync side puts each symbol (and lock, unlock, move): into a batch, or straight to the equalizer.
@@ -111,7 +104,7 @@ pub struct FrontEndSync {
     sp: f64,
     offset_hz: f64,
     avg: usize,
-    pub(super) ants: usize,
+    pub(super) antennas: Antennas,
     pub(super) look: usize,
     /// Samples a piece of `push_into` (one resampler output of PUSH_PAIRS inputs), so the ring never laps what run()
     /// needs.
@@ -160,21 +153,20 @@ impl FrontEndSync {
     pub(super) fn new(
         offset_hz: f64,
         avg_cycles: i32,
-        antennas: i32,
+        antennas: Antennas,
         band: Band,
         shared: Arc<Shared>,
     ) -> Self {
         let fs = msps(band) as f64 * 1e6;
         let avg = 4 * avg_cycles.max(1) as usize;
-        let ants = if antennas == 2 { 2 } else { 1 };
         let piece = Resampler::new(offset_hz, band).capacity(PUSH_PAIRS);
-        let two = |n: usize| if ants == 2 { n } else { 0 };
+        let two = |n: usize| if antennas == Antennas::Two { n } else { 0 };
         FrontEndSync {
             fs,
             sp: fs / N as f64,
             offset_hz,
             avg,
-            ants,
+            antennas,
             look: avg / 2 - 1,
             piece,
             ring: [
@@ -223,8 +215,8 @@ impl FrontEndSync {
         }
     }
 
-    pub fn antennas(&self) -> i32 {
-        self.ants as i32
+    pub fn antennas(&self) -> Antennas {
+        self.antennas
     }
 
     /// The band's samples (27 MS/s, 17 narrow) with the carrier at 0 Hz, as a `Resampler` of the band writes them:
@@ -242,7 +234,7 @@ impl FrontEndSync {
     ) {
         assert_eq!(
             y_b.is_some(),
-            self.ants == 2,
+            self.antennas == Antennas::Two,
             "the second antenna's samples, with two antennas only"
         );
         // in pieces push's size, so the ring never laps what run() still needs
@@ -286,7 +278,7 @@ impl FrontEndSync {
         let mut s = PrefixSums::new();
         s.syms = syms;
         s.at = Some(at);
-        for x in 0..self.ants {
+        for x in 0..self.antennas.count() {
             let ring = &self.ring[x];
             for k in 0..syms as u64 {
                 let mut n = 0usize;
@@ -358,7 +350,7 @@ impl FrontEndSync {
         self.nco_phase = 0.0;
         for s in 0..SEARCH_SYMS as u64 {
             self.fft_symbol((a + best_i as u64 + s * T as u64) as f64);
-            for x in 0..self.ants {
+            for x in 0..self.antennas.count() {
                 #[allow(clippy::needless_range_loop)] // several arrays in step, as the C++ has it
                 for n in 0..N {
                     p[n] += (self.tr[x][n] * self.tr[x][n] + self.ti[x][n] * self.ti[x][n]) as f64;
@@ -454,7 +446,7 @@ impl FrontEndSync {
             -self.nco_phase,
             -2.0 * PI * self.cfo / self.fs,
         );
-        for a in 0..self.ants {
+        for a in 0..self.antennas.count() {
             let ring = &self.ring[a];
             let x: &[Cf] = if at0 + N > RING as usize {
                 // the ring wraps inside the symbol
@@ -562,7 +554,7 @@ impl FrontEndSync {
         }
         let at = (self.sym_in % self.avg as u64) as usize;
         let (ph, sqb) = (self.win_ph[at] as usize, at * QUARTER);
-        for x in 0..self.ants {
+        for x in 0..self.antennas.count() {
             for n in (ph..NC).step_by(4) {
                 let q = self.sq[x][sqb + n / 4];
                 self.h2_sum[x][n] = self.h2_sum[x][n] - Cd::new(q.re as f64, q.im as f64);
@@ -580,7 +572,7 @@ impl FrontEndSync {
         let mut mg = [0f32; N_PILOTS];
         let mut phi = [0f32; N_PILOTS];
         if !self.have_ref {
-            for x in 0..self.ants {
+            for x in 0..self.antennas.count() {
                 for i in 0..N_PILOTS {
                     let j = l.c.pil[i] as i64;
                     let f = ((j + (N / 2) as i64) & (N as i64 - 1)) as usize;
@@ -598,7 +590,7 @@ impl FrontEndSync {
             let mut zr = t0r * pr + t0i * pi;
             let mut zi = t0i * pr - t0r * pi;
             let mut pp = pr * pr + pi * pi;
-            if self.ants == 2 {
+            if self.antennas == Antennas::Two {
                 let (qr, qi) = (self.pref[1][i].re, self.pref[1][i].im);
                 let (t1r, t1i) = (self.tr[1][f], self.ti[1][f]);
                 zr += t1r * qr + t1i * qi;
@@ -672,17 +664,13 @@ impl FrontEndSync {
     fn write_band(&mut self, inp: &mut EqIn, wph: f64, fit: &PilotFit) {
         inp.kind = EqKind::Symbol;
         inp.sym = self.sym_in;
-        inp.ants = self.ants as u8;
+        inp.antennas = self.antennas;
         let lo = N / 2 - B0; // bins below the FFT's middle
         let bb = wph - fit.g;
         let aa = -wph * (N / 2) as f64 - fit.c - fit.g * carrier(0) as f64;
         ramp(&mut self.cr, &mut self.ci, NB, aa + bb * B0 as f64, bb);
-        for x in 0..self.ants {
-            let o: &mut [Cf; NB] = if x == 0 {
-                &mut inp.band
-            } else {
-                &mut inp.band_b
-            };
+        for x in 0..self.antennas.count() {
+            let o = &mut inp.ant[x].band;
             let (tr, ti) = (&self.tr[x], &self.ti[x]);
             let (cr, ci) = (&self.cr[..NB], &self.ci[..NB]);
             let (xr, xi) = (&tr[N - lo..N], &ti[N - lo..N]);
@@ -701,10 +689,10 @@ impl FrontEndSync {
     /// The continual pilots' reference follows a coherent symbol's.
     fn follow_pilots(&mut self, inp: &EqIn) {
         let l = lay();
-        for x in 0..self.ants {
+        for x in 0..self.antennas.count() {
             for i in 0..N_PILOTS {
                 let p = self.pref[x][i];
-                self.pref[x][i] = p + (band_of(inp, x)[l.c.pil[i] - B0] - p).scale(1.0 / 64.0);
+                self.pref[x][i] = p + (inp.ant[x].band[l.c.pil[i] - B0] - p).scale(1.0 / 64.0);
             }
         }
     }
@@ -712,10 +700,10 @@ impl FrontEndSync {
     /// Each antenna's noise, from the carriers that carry nothing: for the status, and the weights.
     fn update_noise(&mut self, inp: &EqIn) {
         let l = lay();
-        for x in 0..self.ants {
+        for x in 0..self.antennas.count() {
             let mut pw = 0f32;
             for &k in &l.empty {
-                pw += band_of(inp, x)[bin(k) as usize - B0].norm();
+                pw += inp.ant[x].band[bin(k) as usize - B0].norm();
             }
             pw /= l.empty.len() as f32;
             self.noise[x] = Some(match self.noise[x] {
@@ -762,13 +750,13 @@ impl FrontEndSync {
                 let mut pw = [0f32; QUARTER];
                 #[allow(clippy::needless_range_loop)] // several arrays in step, as the C++ has it
                 for n in 0..QUARTER {
-                    pw[n] = inp.band[l.c.comb[b + 4 * n] - B0].norm();
+                    pw[n] = inp.ant[0].band[l.c.comb[b + 4 * n] - B0].norm();
                 }
-                if self.ants == 2 {
+                if self.antennas == Antennas::Two {
                     #[allow(clippy::needless_range_loop)]
                     // several arrays in step, as the C++ has it
                     for n in 0..QUARTER {
-                        pw[n] += inp.band_b[l.c.comb[b + 4 * n] - B0].norm();
+                        pw[n] += inp.ant[1].band[l.c.comb[b + 4 * n] - B0].norm();
                     }
                 }
                 let mut med = 0f32;
@@ -806,9 +794,9 @@ impl FrontEndSync {
         let at = (self.sym_in % self.avg as u64) as usize;
         let sqb = at * QUARTER;
         self.win_ph[at] = ph as u8;
-        for x in 0..self.ants {
+        for x in 0..self.antennas.count() {
             for n in (ph..NC).step_by(4) {
-                let z = band_of(inp, x)[l.c.comb[n] - B0];
+                let z = inp.ant[x].band[l.c.comb[n] - B0];
                 let q = z * z;
                 self.sq[x][sqb + n / 4] = q;
                 self.h2_sum[x][n] += Cd::new(q.re as f64, q.im as f64);
@@ -828,16 +816,21 @@ impl FrontEndSync {
         let out = self.sym_in - self.look as u64;
         inp.ph = self.win_ph[((out - 1) % self.avg as u64) as usize];
         inp.dc = (-(self.offset_hz + self.cfo + self.sp) / self.sp) as f32;
+        for (a, sum) in inp
+            .ant
+            .iter_mut()
+            .zip(&self.h2_sum)
+            .take(self.antennas.count())
+        {
+            for (n, h) in sum.iter().enumerate() {
+                a.h2r[n] = h.re as f32;
+                a.h2i[n] = h.im as f32;
+            }
+        }
         for n in 0..NC {
-            inp.h2r[n] = self.h2_sum[0][n].re as f32;
-            inp.h2i[n] = self.h2_sum[0][n].im as f32;
             inp.cnt[n] = self.h2_cnt[n] as f32;
         }
-        if self.ants == 2 {
-            for n in 0..NC {
-                inp.h2r_b[n] = self.h2_sum[1][n].re as f32;
-                inp.h2i_b[n] = self.h2_sum[1][n].im as f32;
-            }
+        if self.antennas == Antennas::Two {
             inp.noise = self.noise.map(|n| n.unwrap_or(0.0)); // (both set by now: update_noise came first)
         }
         out
@@ -855,10 +848,10 @@ impl FrontEndSync {
             dropped: self.shared.dropped.load(Relaxed),
             held: self.shared.held.load(Relaxed),
             ant_snr_db: [0.0; 2],
-            ants: self.ants as i32,
+            antennas: self.antennas,
             mode: MODES[self.shared.shown_mode.load(Relaxed) as usize],
         };
-        for x in 0..self.ants {
+        for x in 0..self.antennas.count() {
             let sg = self.shared.signal(x);
             st.ant_snr_db[x] = match self.noise[x] {
                 Some(n) if self.locked && sg > 0.0 && n > 0.0 => 10.0 * (sg / n).log10(),

@@ -4,8 +4,8 @@
 
 use hdz::doubt::CELL_BITS;
 use hdz::tx::{Options, Transmitter};
-use hdz::FS;
 use hdz::{AntennaPrep, AntennaSelect, FrontEnd, Mode, Osd, Status};
+use hdz::{Antennas, FS};
 
 /// What a transmitter has sent: each frame's cells, made as the decoder gets that far.
 #[derive(Default)]
@@ -79,7 +79,16 @@ pub fn decode(o: Options, seconds: f64, ants: Ants, decoder_offset_hz: Option<f6
     let band = o.mode.band;
     let mut tx = Transmitter::new(o);
     let two = ants != Ants::A;
-    let mut fe = FrontEnd::new(offset, 8, if ants == Ants::Combine { 2 } else { 1 }, band);
+    let mut fe = FrontEnd::new(
+        offset,
+        8,
+        if ants == Ants::Combine {
+            Antennas::Two
+        } else {
+            Antennas::One
+        },
+        band,
+    );
     let mut prep = AntennaPrep::new();
     let mut sel = AntennaSelect::new();
     let mut sent = Sent::default();

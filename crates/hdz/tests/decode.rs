@@ -6,11 +6,11 @@ use common::{decode, show, Ants, Noise, Sent, BANK};
 use hdz::blocks::decode_frame;
 use hdz::mode::{K1080P30, K540P60, K540P90, K540P90CROP, K720P60, K960X720P60, MODES};
 use hdz::tx::{encode, test_card, vtx_byte, Options, Picture, Transmitter};
-use hdz::FS;
 use hdz::{
     band_shown, msps, other, prefix_score, AntennaPrep, Band, BandProbe, Cf, FrontEnd, Mode,
     Resampler,
 };
+use hdz::{Antennas, FS};
 
 fn opts(mode: &'static Mode, offset_hz: f64, snr_db: f64) -> Options {
     Options {
@@ -192,7 +192,7 @@ fn nothing_there() {
     show("3 MHz off", &off);
     assert_eq!(off.frames, 0);
     let mut noise = Noise::new(3);
-    let mut fe = FrontEnd::new(1e6, 8, 1, Band::Wide);
+    let mut fe = FrontEnd::new(1e6, 8, Antennas::One, Band::Wide);
     let mut frames = 0;
     let mut x = vec![0i16; 2 * BANK];
     for _ in 0..400 {
@@ -235,7 +235,7 @@ fn two_antennas_combined_through_fades() {
     show("fades, combined", &c);
     assert!(c.frames >= 27);
     assert!(c.worst >= 0.999);
-    assert_eq!(c.st.ants, 2);
+    assert_eq!(c.st.antennas, Antennas::Two);
     assert!(a.frames <= c.frames - 4);
     assert!(a.worst >= 0.99);
     let l = decode(fading(2e-3), secs, Ants::A, None);
@@ -325,7 +325,7 @@ fn the_better_antenna() {
 fn samples_go_missing() {
     for mode in [&K720P60, &K540P60] {
         let mut tx = Transmitter::new(opts(mode, 1e6, 35.0));
-        let mut fe = FrontEnd::new(1e6, 8, 1, mode.band);
+        let mut fe = FrontEnd::new(1e6, 8, Antennas::One, mode.band);
         let mut sent = Sent::default();
         let rate = msps(mode.band) as f64 * 1e6;
         let period = FS / mode.fps();
@@ -392,7 +392,7 @@ fn samples_go_missing() {
 /// under way when the stream changes is left out.)
 #[test]
 fn a_vtx_that_changes_mode() {
-    let mut fe = FrontEnd::new(1e6, 8, 1, Band::Wide);
+    let mut fe = FrontEnd::new(1e6, 8, Antennas::One, Band::Wide);
     let segs: [(&'static Mode, f64); 4] = [
         (&K720P60, 0.3),
         (&K540P90CROP, 1.2),
@@ -509,9 +509,9 @@ fn strips_add_up() {
         let mut o = opts(m, 1e6, 30.0);
         o.status = Some(vtx_byte(m));
         let mut tx = Transmitter::new(o);
-        let mut whole = FrontEnd::new(1e6, 8, 1, m.band);
-        let mut strips = FrontEnd::new(1e6, 8, 1, m.band);
-        let mut switched = FrontEnd::new(1e6, 8, 1, m.band);
+        let mut whole = FrontEnd::new(1e6, 8, Antennas::One, m.band);
+        let mut strips = FrontEnd::new(1e6, 8, Antennas::One, m.band);
+        let mut switched = FrontEnd::new(1e6, 8, Antennas::One, m.band);
         strips.set_strips(ROWS);
         #[derive(Default)]
         struct Join {
@@ -652,18 +652,30 @@ fn the_band_told() {
 /// what `push` gives, frame for frame, one antenna and two.
 #[test]
 fn resampled_as_the_threads_have_it() {
-    for ants in [1, 2] {
+    for ants in [Antennas::One, Antennas::Two] {
         let mut tx = Transmitter::new(opts(&K720P60, 1e6, 30.0));
         let pairs = (0.2 * FS) as usize;
         let mut a = vec![0i16; 2 * pairs];
         let mut b = vec![0i16; 2 * pairs];
-        tx.next(&mut a, if ants == 2 { Some(&mut b) } else { None }, pairs);
-        if ants == 2 {
+        tx.next(
+            &mut a,
+            if ants == Antennas::Two {
+                Some(&mut b)
+            } else {
+                None
+            },
+            pairs,
+        );
+        if ants == Antennas::Two {
             AntennaPrep::new().process(&mut b, pairs);
         }
         let mut direct: Vec<Vec<u8>> = Vec::new();
         let mut fe = FrontEnd::new(1e6, 8, ants, Band::Wide);
-        let bb = if ants == 2 { Some(&b[..]) } else { None };
+        let bb = if ants == Antennas::Two {
+            Some(&b[..])
+        } else {
+            None
+        };
         fe.push(
             &a,
             pairs,
@@ -677,22 +689,22 @@ fn resampled_as_the_threads_have_it() {
         let mut y = vec![Cf::default(); ra.capacity(pairs)];
         let mut yb = vec![Cf::default(); ra.capacity(pairs)];
         let n = ra.process(&a, pairs, &mut y);
-        if ants == 2 {
+        if ants == Antennas::Two {
             rb.process(&b, pairs, &mut yb);
         }
         let mut threaded: Vec<Vec<u8>> = Vec::new();
         let mut fe2 = FrontEnd::new(1e6, 8, ants, Band::Wide);
-        let yb2 = if ants == 2 { Some(&yb[..n]) } else { None };
+        let yb2 = if ants == Antennas::Two {
+            Some(&yb[..n])
+        } else {
+            None
+        };
         fe2.push_resampled(
             &y[..n],
             &mut |c: &[u8], _: &'static Mode, _: i32, _: i32| threaded.push(c.to_vec()),
             yb2,
         );
-        assert!(
-            direct.len() >= 9,
-            "{ants} antennas: {} frames",
-            direct.len()
-        );
-        assert!(threaded == direct, "{ants} antennas");
+        assert!(direct.len() >= 9, "{ants:?}: {} frames", direct.len());
+        assert!(threaded == direct, "{ants:?}");
     }
 }

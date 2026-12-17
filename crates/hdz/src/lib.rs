@@ -34,7 +34,9 @@ pub use band::{band_of, band_shown, msps, other, prefix_score, Band, BandProbe};
 pub use blocks::{decode_frame, decode_rows, Hide, HideState};
 pub use complex::Cf;
 pub use datalink::{DataLink, Osd};
-pub use frontend::{EqBatch, EqIn, Equalizer, FrameFn, FrontEnd, FrontEndSync, Profile, Status};
+pub use frontend::{
+    Antennas, EqBatch, Equalizer, FrameFn, FrontEnd, FrontEndSync, Profile, Status,
+};
 pub use hdz::{Decoder, DecoderOptions};
 pub use mode::{
     picture_aspect, told_mode, undecoded_mode, Aspect, Mode, StatusMode, VtxMode, MODES,

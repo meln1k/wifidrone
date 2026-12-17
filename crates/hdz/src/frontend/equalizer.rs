@@ -1,6 +1,6 @@
 use super::framing::{Framer, Rows, Within};
 use super::layout::{lay, PIECE};
-use super::{EqBatch, EqIn, EqKind, FrameFn, Profile, Shared, ACQ_SYMS};
+use super::{Antennas, EqBatch, EqIn, EqKind, FrameFn, Profile, Shared, ACQ_SYMS};
 use crate::band::Band;
 use crate::carriers::{
     bin, decision_bits, B0, COMB_STEP, EDGE, END, LINK, MID, N_BAND as NB, N_COMB as NC, N_PILOTS,
@@ -199,11 +199,11 @@ impl Equalizer {
             sym: inp.sym,
         };
         let mut p = 0f32;
-        for z in &inp.band {
+        for z in &inp.ant[0].band {
             p += z.norm();
         }
-        if inp.ants == 2 {
-            for z in &inp.band_b {
+        if inp.antennas == Antennas::Two {
+            for z in &inp.ant[1].band {
                 p += z.norm();
             }
         }
@@ -238,8 +238,19 @@ impl Equalizer {
 
     /// Symbol s, its band from `then` (the EqIn it came in), by the channel window's sums `now` brings.
     fn equalize_symbol(&mut self, s: u64, then: &EqIn, now: &EqIn) -> Equalized {
-        let (band, h2r, h2i, cnt, dc) = (&then.band, &now.h2r, &now.h2i, &now.cnt, now.dc);
-        let sec = (now.ants == 2).then_some((&then.band_b, &now.h2r_b, &now.h2i_b, now.noise));
+        let (band, h2r, h2i, cnt, dc) = (
+            &then.ant[0].band,
+            &now.ant[0].h2r,
+            &now.ant[0].h2i,
+            &now.cnt,
+            now.dc,
+        );
+        let sec = (now.antennas == Antennas::Two).then_some((
+            &then.ant[1].band,
+            &now.ant[1].h2r,
+            &now.ant[1].h2i,
+            now.noise,
+        ));
         let l = lay();
         // the channel's gains once per pilot cycle: the window's sums gain and lose one pilot in 8 per comb carrier
         // over a cycle, and working them out was over half the equalizer's time

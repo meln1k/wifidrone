@@ -48,8 +48,8 @@ pub struct Status {
     pub held: u64,
     /// Per antenna: channel power over the noise on the empty carriers (0: none yet, or unlocked).
     pub ant_snr_db: [f32; 2],
-    /// 1 or 2: how many of ant_snr_db are set.
-    pub ants: i32,
+    /// How many of ant_snr_db are set.
+    pub antennas: Antennas,
     /// The VTX's mode, as its frames settled it.
     pub mode: &'static Mode,
 }
@@ -65,7 +65,7 @@ impl Default for Status {
             dropped: 0,
             held: 0,
             ant_snr_db: [0.0; 2],
-            ants: 1,
+            antennas: Antennas::One,
             mode: MODES[0],
         }
     }
@@ -82,8 +82,25 @@ pub struct Profile {
     pub colour: f64,
 }
 
+/// How many of the adapter's antennas a front end takes: A alone, or A and B combined carrier by carrier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum EqKind {
+pub enum Antennas {
+    #[default]
+    One,
+    Two,
+}
+
+impl Antennas {
+    pub const fn count(self) -> usize {
+        match self {
+            Antennas::One => 1,
+            Antennas::Two => 2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) enum EqKind {
     #[default]
     Symbol,
     Lock,
@@ -94,24 +111,21 @@ pub enum EqKind {
 
 /// What the equalizer takes per symbol: the band of symbol `sym` as the sync side wrote it, and for the symbol half a
 /// channel window before it (the one equalized now) the scattered pilots' sums over the window around it and its
-/// pilot phase. Or a lock / unlock / move, in order with the symbols. With two antennas the second's band and sums too.
+/// pilot phase. Or a lock / unlock / move, in order with the symbols. Per antenna, its band and sums (`ant[1]` with two
+/// antennas only).
 #[derive(Clone)]
-pub struct EqIn {
+pub(crate) struct EqIn {
     pub kind: EqKind,
     pub ph: u8,
     pub sym: u64,
-    pub h2r: [f32; NC],
-    pub h2i: [f32; NC],
+    pub antennas: Antennas,
+    pub ant: [AntIn; 2],
+    /// How many pilots each comb carrier's sums hold (the same for both antennas).
     pub cnt: [f32; NC],
-    pub band: [Cf; NB],
-    pub ants: u8,
     /// The samples' 0 Hz (the adapter's DC) as a carrier of the band.
     pub dc: f32,
-    /// Per antenna: power on the empty centre carriers, a running mean.
+    /// Per antenna: power on the empty centre carriers, a running mean (with two antennas).
     pub noise: [f32; 2],
-    pub h2r_b: [f32; NC],
-    pub h2i_b: [f32; NC],
-    pub band_b: [Cf; NB],
 }
 
 impl Default for EqIn {
@@ -120,16 +134,29 @@ impl Default for EqIn {
             kind: EqKind::Symbol,
             ph: 0,
             sym: 0,
-            h2r: [0.0; NC],
-            h2i: [0.0; NC],
+            antennas: Antennas::One,
+            ant: Default::default(),
             cnt: [0.0; NC],
-            band: [Cf::default(); NB],
-            ants: 1,
             dc: 0.0,
             noise: [0.0; 2],
-            h2r_b: [0.0; NC],
-            h2i_b: [0.0; NC],
-            band_b: [Cf::default(); NB],
+        }
+    }
+}
+
+/// One antenna's part of an `EqIn`: its band, and its scattered pilots squared, summed over the window.
+#[derive(Clone)]
+pub(crate) struct AntIn {
+    pub band: [Cf; NB],
+    pub h2r: [f32; NC],
+    pub h2i: [f32; NC],
+}
+
+impl Default for AntIn {
+    fn default() -> Self {
+        AntIn {
+            band: [Cf::default(); NB],
+            h2r: [0.0; NC],
+            h2i: [0.0; NC],
         }
     }
 }
@@ -155,7 +182,7 @@ impl EqBatch {
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
-    pub fn as_slice(&self) -> &[EqIn] {
+    pub(crate) fn as_slice(&self) -> &[EqIn] {
         &self.syms[..self.len]
     }
     fn next(&mut self) -> &mut EqIn {
@@ -220,17 +247,17 @@ pub struct FrontEnd {
 
 impl FrontEnd {
     /// offset_hz: where the carrier sits in the input; avg_cycles: scattered-pilot cycles (4 symbols each) the channel
-    /// estimate averages, centred on the symbol it equalizes (8 in the radio); antennas: 1, or 2 for the adapter's two
+    /// estimate averages, centred on the symbol it equalizes (8 in the radio); antennas: One, or Two for the adapter's two
     /// paths combined carrier by carrier (every push then takes the second antenna's samples too, as `AntennaPrep`
     /// leaves them); band: the wide (every mode but one) or the narrow (540p60).
-    pub fn new(offset_hz: f64, avg_cycles: i32, antennas: i32, band: Band) -> Self {
+    pub fn new(offset_hz: f64, avg_cycles: i32, antennas: Antennas, band: Band) -> Self {
         let shared = Arc::new(Shared::new(VtxMode::new(band).mode()));
         let sync = FrontEndSync::new(offset_hz, avg_cycles, antennas, band, shared.clone());
         let eq = Equalizer::new(avg_cycles, band, shared);
         let own = vec![EqIn::default(); sync.look + 1];
         let rs = Resampler::new(offset_hz, band);
         let cap = rs.capacity(PUSH_PAIRS);
-        let two = sync.ants == 2;
+        let two = antennas == Antennas::Two;
         FrontEnd {
             sync,
             eq,
@@ -260,7 +287,7 @@ impl FrontEnd {
     ) {
         assert_eq!(
             iq_b.is_some(),
-            self.sync.ants == 2,
+            self.sync.antennas == Antennas::Two,
             "the second antenna's samples, with two antennas only"
         );
         while pairs > 0 {
@@ -298,7 +325,7 @@ impl FrontEnd {
         self.sync.push_into(y, y_b, &mut sink);
     }
 
-    pub fn antennas(&self) -> i32 {
+    pub fn antennas(&self) -> Antennas {
         self.sync.antennas()
     }
     pub fn set_strips(&mut self, rows: i32) {

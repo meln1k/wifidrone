@@ -759,7 +759,7 @@ pub fn scan(bus: Option<i32>, port: Option<String>, stop: Arc<AtomicBool>) -> Re
             Cf::new(iq[2 * i] as f32 / 16.0, iq[2 * i + 1] as f32 / 16.0)
         })
         .unwrap_or(Band::Wide);
-        let mut fe = hdz::FrontEnd::new(shift, AVG_CYCLES, 1, band);
+        let mut fe = hdz::FrontEnd::new(shift, AVG_CYCLES, hdz::Antennas::One, band);
         fe.push(&iq, pairs, &mut |_, _, _, _| {}, None);
         let st = fe.status();
         let level = HdzLevel::look(&iq, None).read().a;

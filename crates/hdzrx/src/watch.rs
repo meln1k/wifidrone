@@ -485,7 +485,11 @@ fn frontend_loop(sh: &Shared) {
             _ => None,
         };
         let sync = fe.get_or_insert_with(|| {
-            let ants = if y_b.is_some() { 2 } else { 1 };
+            let ants = if y_b.is_some() {
+                hdz::Antennas::Two
+            } else {
+                hdz::Antennas::One
+            };
             let (sync, eq) =
                 FrontEnd::new(sh.setup.shift_hz, AVG_CYCLES, ants, sh.setup.band).split();
             gen += 1;
@@ -658,7 +662,11 @@ mod tests {
         let mut watch = Watch::new(setup, settings, sink);
         let mut dec = hdz::Decoder::new(hdz::DecoderOptions {
             offset_hz: -2e6,
-            antennas: if antennas == Antennas::Combine { 2 } else { 1 },
+            antennas: if antennas == Antennas::Combine {
+                hdz::Antennas::Two
+            } else {
+                hdz::Antennas::One
+            },
             ..Default::default()
         });
         let mut want = Vec::new();

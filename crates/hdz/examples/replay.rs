@@ -7,8 +7,8 @@
 //! period of input. --bench: the recording loaded into memory, decoded three times, the best speed and the time per
 //! stage. --snr adds white noise (its own generator: the noise is not the C++ tool's).
 use hdz::{
-    band_shown, AntennaPrep, AntennaSelect, Band, BandProbe, Cf, Decoder, DecoderOptions, Mode,
-    Status, FS,
+    band_shown, AntennaPrep, AntennaSelect, Antennas, Band, BandProbe, Cf, Decoder, DecoderOptions,
+    Mode, Status, FS,
 };
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -116,7 +116,7 @@ impl Noise {
     }
 }
 
-fn options(a: &Args, ants: i32) -> DecoderOptions {
+fn options(a: &Args, ants: Antennas) -> DecoderOptions {
     DecoderOptions {
         offset_hz: a.offset,
         avg_cycles: a.avg,
@@ -133,7 +133,11 @@ fn replay(a: &Args) {
     if a.select && fb.is_none() {
         die("--select needs --b");
     }
-    let ants = if fb.is_some() && !a.select { 2 } else { 1 };
+    let ants = if fb.is_some() && !a.select {
+        Antennas::Two
+    } else {
+        Antennas::One
+    };
     let mut dec = Decoder::new(options(a, ants));
     let mut sel = AntennaSelect::new();
     let mut prep = AntennaPrep::new();
@@ -190,7 +194,7 @@ fn replay(a: &Args) {
                 prep.process(&mut buf_b, got);
             }
         }
-        let b = if ants == 2 {
+        let b = if ants == Antennas::Two {
             Some(&buf_b[..2 * got])
         } else {
             None
@@ -315,7 +319,11 @@ fn bench(a: &Args) {
         AntennaPrep::new().process(&mut iq_b, n / 2);
     }
     let pairs = iq.len() / 2;
-    let ants = if a.b.is_some() { 2 } else { 1 };
+    let ants = if a.b.is_some() {
+        Antennas::Two
+    } else {
+        Antennas::One
+    };
     let mut best = f64::MAX;
     let (mut prof, mut st) = (hdz::Profile::default(), Status::default());
     for _ in 0..3 {
@@ -326,7 +334,7 @@ fn bench(a: &Args) {
         let mut at = 0;
         while at < pairs {
             let n = a.chunk.min(pairs - at);
-            let b = (ants == 2).then(|| &iq_b[2 * at..2 * (at + n)]);
+            let b = (ants == Antennas::Two).then(|| &iq_b[2 * at..2 * (at + n)]);
             dec.push(&iq[2 * at..2 * (at + n)], n, &mut on_frame, b);
             at += n;
         }
