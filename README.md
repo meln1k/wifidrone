@@ -1,0 +1,78 @@
+# hdzrx
+
+Watch an HDZero FPV video feed on a Linux computer with a cheap USB Wi-Fi adapter used as a software radio.
+
+hdzrx is a Rust port of the HDZero receiver that [kepyur](https://github.com/gilankpam/kepyur) had until v0.1.0 and
+that [fpvDROID](https://github.com/Auburn/fpvDROID) maintains. The adapter's RTL8812BU chip streams 40 MS/s of raw
+samples through [wifi-sdr](https://github.com/gilankpam/wifi-sdr) and [devourer](https://github.com/snokvist/devourer)
+(C/C++, built by Nix); everything after that is Rust.
+
+## What you need
+
+- An RTL8812BU adapter: TP-Link Archer T4U v3 (`2357:0115`), T3U (`2357:012d`), T3U Plus (`2357:0138`), or one with
+  Realtek's own ID (`0bda:b812`).
+- **A USB 3 port.** HDZero needs 160 MB/s; at USB 2 the adapter tops out near 5 MS/s. hdzrx switches a cold-plugged
+  adapter to USB 3 itself.
+- Nix with flakes, on x86_64-linux or aarch64-linux.
+- Two or more reasonably fast cores: the decoder runs on four to five threads.
+
+## Setup
+
+The adapter must be yours to open, and the kernel's `rtw88_8822bu` driver must leave it alone.
+
+NixOS:
+
+```nix
+# flake inputs: hdzrx.url = "github:<you>/hdzrx";
+imports = [ hdzrx.nixosModules.default ];
+programs.hdzrx.enable = true;   # the package, the udev rule, and rtw88_8822bu blacklisted
+```
+
+Other distributions: copy `udev/70-hdzrx.rules` to `/etc/udev/rules.d/`, blacklist the driver
+(`echo blacklist rtw88_8822bu | sudo tee /etc/modprobe.d/hdzrx.conf`), and replug the adapter.
+
+## Use
+
+```sh
+nix run . -- channels                 # HDZero's channels
+nix run . -- scan                     # which channels have an HDZero VTX on them
+nix run . -- watch R1                 # watch Raceband 1 in a window (or a frequency: watch 5658)
+nix run . -- watch R1 --record flight --record-seconds 20   # also save the raw samples
+nix run . -- replay flight.cs16       # watch a recording again
+```
+
+Window keys: `F` full screen, `O` OSD on or off, `Esc` or `Q` quit.
+
+Options for `watch` and `replay`:
+
+- `--antennas combine|best|off` uses both antennas carrier by carrier (default), the better one at a time, or A alone.
+- `--strips` shows each frame in strips as it is decoded, for lower latency.
+- `--gain DB` sets a fixed gain. The default follows the signal's level.
+- `--no-hide` shows badly received blocks as they came, instead of keeping the picture before.
+- `--frames-out FILE` (or `-`) writes raw RGBX frames, for example to
+  `ffplay -f rawvideo -pixel_format rgb0 -video_size 960x720 -framerate 60 -i -`. With `--no-window` this is a
+  headless receiver.
+
+The decoder takes every mode the C++ decoder takes: 720p60, 960×720p60, 540p90 and its crop, 1080p30, and 540p60 in
+the narrow band, which it finds by itself.
+
+## Development
+
+```sh
+nix develop                        # cargo, clippy, the built driver (WSDR_PREFIX), the window libraries
+cargo test --release               # the decoder's tests run on a synthetic HDZero transmitter
+nix build .#reference              # fpvDROID's C++ hdz_replay and kp_gen, to compare against
+./result/bin/kp_gen r1 --hdz --mhz 5658 --seconds 1   # a 1 s test recording, r1.cs16 + r1.json
+cargo run --release -- replay r1.cs16 --fast
+```
+
+- `crates/hdz` is the decoder, with the synthetic transmitter behind the `tx` feature. Its output matches the C++
+  decoder byte for byte on test recordings in every mode.
+- `crates/wsdr` is the safe bindings to wifi-sdr's `Receiver`, through a small C ABI shim.
+- `crates/hdzrx` is the app: the threaded watch, auto gain, scan, recordings, and the window with the OSD.
+- `patches/` holds fpvDROID's patches to wifi-sdr and devourer. The flake applies them.
+
+## License
+
+GPL-2.0-only, as wifi-sdr, kepyur and fpvDROID are. `assets/BTFL_000.bmp` is the HDZero goggles' Betaflight OSD
+font, from [hdzero-goggle](https://github.com/hd-zero/hdzero-goggle) (MIT).
