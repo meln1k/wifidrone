@@ -159,21 +159,14 @@ pub fn show(what: &str, r: &Run) {
     );
 }
 
-/// Gaussian noise for the tests' own signals (a small generator: xorshift64* and Box-Muller).
-pub struct Noise(u64);
+/// Gaussian noise for the tests' own signals (the transmitter's generator).
+pub struct Noise(hdz::tx::Rng);
 impl Noise {
     pub fn new(seed: u64) -> Self {
-        Noise(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
-    }
-    fn unit(&mut self) -> f64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        ((self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11) as f64 + 0.5) / (1u64 << 53) as f64
+        Noise(hdz::tx::Rng::new(seed))
     }
     pub fn normal(&mut self, sd: f64) -> f64 {
-        let (u, v) = (self.unit(), self.unit());
-        sd * (-2.0 * u.ln()).sqrt() * (2.0 * std::f64::consts::PI * v).cos()
+        sd * self.0.normal()
     }
     /// int16 I, Q pairs of noise of `sd` ADC units, as the radio gives them (x 16).
     pub fn fill(&mut self, x: &mut [i16], sd: f64) {

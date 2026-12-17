@@ -50,7 +50,7 @@ mod schedule;
 
 pub use link::*;
 pub use picture::*;
-use rng::*;
+pub use rng::Rng;
 pub use schedule::*;
 
 // ---- the carriers ----

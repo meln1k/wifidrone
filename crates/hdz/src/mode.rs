@@ -77,7 +77,9 @@ impl Aspect {
     }
 }
 
+/// The modes are `MODES`' (equal by `id`): one cannot be made outside this crate.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct Mode {
     /// Index in `MODES` (what makes two modes the same).
     pub id: u8,

@@ -87,18 +87,12 @@ fn band_of_recording(a: &Args) -> Band {
     shown
 }
 
-/// A small Gaussian generator (xorshift + Box-Muller) for --snr.
+/// White noise for --snr (the transmitter's generator), its level set by the first chunk's power.
 struct Noise {
-    s: u64,
+    rng: hdz::tx::Rng,
     sd: f32,
 }
 impl Noise {
-    fn uniform(&mut self) -> f64 {
-        self.s ^= self.s << 13;
-        self.s ^= self.s >> 7;
-        self.s ^= self.s << 17;
-        ((self.s >> 11) as f64 + 0.5) / (1u64 << 53) as f64
-    }
     fn add(&mut self, x: &mut [i16], snr: f64) {
         let n = x.len() / 2;
         if self.sd < 0.0 {
@@ -114,8 +108,7 @@ impl Noise {
             self.sd = (p / 10f64.powf(snr / 10.0) * FS / 23e6 / 2.0).sqrt() as f32;
         }
         for v in x.iter_mut() {
-            let g = (-2.0 * self.uniform().ln()).sqrt()
-                * (2.0 * std::f64::consts::PI * self.uniform()).cos();
+            let g = self.rng.normal();
             *v = (*v as f32 + self.sd * g as f32)
                 .clamp(-32768.0, 32767.0)
                 .round() as i16;
@@ -156,11 +149,11 @@ fn replay(a: &Args) {
     let mut wall = 0f64;
     let mut noise = [
         Noise {
-            s: 0x9e37_79b9_7f4a_7c15,
+            rng: hdz::tx::Rng::new(1),
             sd: -1.0,
         },
         Noise {
-            s: 0xd1b5_4a32_d192_ed03,
+            rng: hdz::tx::Rng::new(2),
             sd: -1.0,
         },
     ];
