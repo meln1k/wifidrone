@@ -65,7 +65,10 @@ impl<T> Queue<T> {
         {
             let st = self.st.lock().unwrap();
             let mut st = match self.full {
-                Full::Wait => self.room.wait_while(st, |st| st.q.len() >= self.cap && !st.closed).unwrap(),
+                Full::Wait => self
+                    .room
+                    .wait_while(st, |st| st.q.len() >= self.cap && !st.closed)
+                    .unwrap(),
                 Full::DropOldest => st,
             };
             if st.closed {

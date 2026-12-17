@@ -196,7 +196,10 @@ struct Ticker {
 
 impl Ticker {
     fn new() -> Self {
-        Ticker { shown: Instant::now(), printed: Instant::now() }
+        Ticker {
+            shown: Instant::now(),
+            printed: Instant::now(),
+        }
     }
 
     /// None: not yet; else whether to print it too.
@@ -232,12 +235,25 @@ fn watch_loop(
     let mut ticker = Ticker::new();
     while let Some(t) = src.next(&mut a, &mut b)? {
         if let Some(r) = record.take() {
-            rec = Some(Recorder::create(&r.prefix, two, FS, t.centre_hz, t.shift_hz, r.seconds)?);
-            eprintln!("hdzrx: recording to {}", r.prefix.with_extension("cs16").display());
+            rec = Some(Recorder::create(
+                &r.prefix,
+                two,
+                FS,
+                t.centre_hz,
+                t.shift_hz,
+                r.seconds,
+            )?);
+            eprintln!(
+                "hdzrx: recording to {}",
+                r.prefix.with_extension("cs16").display()
+            );
         }
         if let Some(r) = &mut rec {
             if !r.bank(&a, two.then_some(&b[..]), t.gain_db)? {
-                eprintln!("hdzrx: recorded {}", rec.take().unwrap().finish()?.display());
+                eprintln!(
+                    "hdzrx: recorded {}",
+                    rec.take().unwrap().finish()?.display()
+                );
             }
         }
         let w = match &mut watch {
@@ -254,14 +270,26 @@ fn watch_loop(
                     },
                     hdz::band::band_name(band)
                 );
-                let setup = watch::Setup { shift_hz: t.shift_hz, antennas, band, full };
+                let setup = watch::Setup {
+                    shift_hz: t.shift_hz,
+                    antennas,
+                    band,
+                    full,
+                };
                 watch.insert(Watch::new(setup, out.settings.clone(), out.sink()))
             }
         };
-        let looked = w.bank(if two { Samples::Two(&mut a, &mut b) } else { Samples::One(&mut a) });
+        let looked = w.bank(if two {
+            Samples::Two(&mut a, &mut b)
+        } else {
+            Samples::One(&mut a)
+        });
         if w.band() != band {
             band = w.band();
-            eprintln!("hdzrx: the VTX is in the {} band", hdz::band::band_name(band));
+            eprintln!(
+                "hdzrx: the VTX is in the {} band",
+                hdz::band::band_name(band)
+            );
         }
         src.looked(&looked)?;
         if let Some(print) = ticker.due() {
@@ -380,10 +408,16 @@ impl Adapter {
             let mut d = bufs.take();
             d.clear();
             d.extend_from_slice(data);
-            q.push(Bank { data: d, meta: *meta }, |lost, _| {
-                late.fetch_add(1, Relaxed);
-                bufs.give(lost.data);
-            })
+            q.push(
+                Bank {
+                    data: d,
+                    meta: *meta,
+                },
+                |lost, _| {
+                    late.fetch_add(1, Relaxed);
+                    bufs.give(lost.data);
+                },
+            )
         })?;
         Ok(())
     }
@@ -496,9 +530,15 @@ impl Source for Live {
     }
 
     fn looked(&mut self, l: &Looked) -> Result<()> {
-        let Some(auto) = &mut self.auto else { return Ok(()) };
+        let Some(auto) = &mut self.auto else {
+            return Ok(());
+        };
         if let Some(db) = auto.bank(self.bank_gain_db, l, FS) {
-            eprintln!("hdzrx: gain {:.0} -> {db:.0} dB (level {:.0})", self.ad.s.gain_db, auto.read());
+            eprintln!(
+                "hdzrx: gain {:.0} -> {db:.0} dB (level {:.0})",
+                self.ad.s.gain_db,
+                auto.read()
+            );
             self.ad.set(|s| s.gain_db = db)?;
         }
         Ok(())
@@ -521,7 +561,10 @@ pub fn live(o: LiveOpts, out: Arc<Out>) -> Result<()> {
     let s = Adapter::settings(o.hz, o.gain.unwrap_or(HdzGain::START), 768);
     let mut ad = Adapter::open(o.bus, o.port.as_deref(), s)?;
     let caps = ad.rx.caps();
-    let auto = o.gain.is_none().then(|| AutoGain::new(caps.gain_max, caps.gain_step));
+    let auto = o
+        .gain
+        .is_none()
+        .then(|| AutoGain::new(caps.gain_max, caps.gain_step));
     if let Some(g) = &auto {
         ad.set(|s| s.gain_db = g.gain())?;
     }
@@ -533,7 +576,10 @@ pub fn live(o: LiveOpts, out: Arc<Out>) -> Result<()> {
         bank_gain_db: -1.0,
         stop: out.stop.clone(),
     };
-    let record = o.record.map(|prefix| Record { prefix, seconds: o.record_seconds });
+    let record = o.record.map(|prefix| Record {
+        prefix,
+        seconds: o.record_seconds,
+    });
     watch_loop(&mut src, o.antennas, Full::DropOldest, record, &out)?;
     src.ad.stop()
 }
@@ -576,7 +622,12 @@ impl Replay {
 
 impl Source for Replay {
     fn name(&self) -> String {
-        self.o.file.file_name().unwrap_or_default().to_string_lossy().into_owned()
+        self.o
+            .file
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
     }
 
     fn two(&self) -> bool {
@@ -603,7 +654,8 @@ impl Source for Replay {
         }
         self.banks += 1;
         if !self.o.fast {
-            let due = self.t0 + Duration::from_secs_f64(self.banks as f64 * Self::PAIRS as f64 / FS);
+            let due =
+                self.t0 + Duration::from_secs_f64(self.banks as f64 * Self::PAIRS as f64 / FS);
             if let Some(wait) = due.checked_duration_since(Instant::now()) {
                 std::thread::sleep(wait);
             }
@@ -620,7 +672,10 @@ pub fn replay(o: ReplayOpts, out: Arc<Out>) -> Result<()> {
         (None, Err(e)) => bail!("{e:#}: give --fs and --offset"),
     };
     if fs != FS {
-        bail!("the recording is at {:.1} MS/s: the HDZero decoder needs 40 MS/s", fs / 1e6);
+        bail!(
+            "the recording is at {:.1} MS/s: the HDZero decoder needs 40 MS/s",
+            fs / 1e6
+        );
     }
     let shift_hz = match (o.offset, &meta) {
         (Some(x), _) => x,
@@ -628,7 +683,10 @@ pub fn replay(o: ReplayOpts, out: Arc<Out>) -> Result<()> {
         (None, Err(e)) => bail!("{e:#}: give --offset"),
     };
     let b = (o.antennas != Antennas::Off)
-        .then(|| o.b.clone().or_else(|| meta.as_ref().ok().and_then(|m| m.path_b.clone())))
+        .then(|| {
+            o.b.clone()
+                .or_else(|| meta.as_ref().ok().and_then(|m| m.path_b.clone()))
+        })
         .flatten();
     let tuning = Tuning {
         centre_hz: meta.as_ref().map_or(0.0, |m| m.centre_hz),
@@ -659,7 +717,11 @@ pub fn replay(o: ReplayOpts, out: Arc<Out>) -> Result<()> {
 /// radio/hdz_scan.cpp try_hdz).
 pub fn scan(bus: Option<i32>, port: Option<String>, stop: Arc<AtomicBool>) -> Result<()> {
     const CAPTURE: usize = (0.03 * FS) as usize;
-    let s = Adapter::settings(channels::CHANNELS[0].hz, 24.0, wsdr::RxSettings::default().depth);
+    let s = Adapter::settings(
+        channels::CHANNELS[0].hz,
+        24.0,
+        wsdr::RxSettings::default().depth,
+    );
     let mut ad = Adapter::open(bus, port.as_deref(), s)?;
     ad.start()?;
     let mut found = Vec::new();
@@ -672,7 +734,8 @@ pub fn scan(bus: Option<i32>, port: Option<String>, stop: Arc<AtomicBool>) -> Re
         let t0 = Instant::now();
         let (mut skip, mut centre, mut shift) = (4, 0.0, 0.0);
         iq.clear();
-        while iq.len() / 2 < CAPTURE && t0.elapsed() < Duration::from_secs(3) && !stop.load(Relaxed) {
+        while iq.len() / 2 < CAPTURE && t0.elapsed() < Duration::from_secs(3) && !stop.load(Relaxed)
+        {
             let Some(bank) = ad.bank(Duration::from_millis(100))? else {
                 continue;
             };
@@ -709,14 +772,23 @@ pub fn scan(bus: Option<i32>, port: Option<String>, stop: Arc<AtomicBool>) -> Re
                 format!(
                     "HDZero, EVM {:.1} dB{}",
                     st.evm_db,
-                    if band == Band::Narrow { ", narrow band (540p60)" } else { "" }
+                    if band == Band::Narrow {
+                        ", narrow band (540p60)"
+                    } else {
+                        ""
+                    }
                 )
             } else {
                 "nothing".into()
             },
         );
         if st.locked {
-            found.push(format!("{} ({:.0} MHz, EVM {:.1} dB)", ch.name, ch.hz / 1e6, st.evm_db));
+            found.push(format!(
+                "{} ({:.0} MHz, EVM {:.1} dB)",
+                ch.name,
+                ch.hz / 1e6,
+                st.evm_db
+            ));
         }
     }
     ad.stop()?;

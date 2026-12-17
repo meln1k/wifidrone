@@ -292,7 +292,8 @@ impl Watch {
                 .expect("a watch thread")
         };
         let threads = Threads {
-            b: (setup.antennas == Antennas::Combine).then(|| spawn("hdz antenna b", resample_b_loop)),
+            b: (setup.antennas == Antennas::Combine)
+                .then(|| spawn("hdz antenna b", resample_b_loop)),
             fe: spawn("hdz front end", frontend_loop),
             eq: spawn("hdz equalizer", equalize_loop),
             decode: {
@@ -366,10 +367,16 @@ impl Watch {
                 iq_b.clear();
                 iq_b.resize(B_LEAD, 0);
                 iq_b.extend_from_slice(b);
-                let blk = Block { y, b: BlockB::Raw(iq_b) };
-                sh.bq.push(blk, |_, _| unreachable!("antenna B's queue waits"));
+                let blk = Block {
+                    y,
+                    b: BlockB::Raw(iq_b),
+                };
+                sh.bq
+                    .push(blk, |_, _| unreachable!("antenna B's queue waits"));
             }
-            None => sh.fq.push(Block { y, b: BlockB::None }, |lost, _| sh.recycle(lost)),
+            None => sh
+                .fq
+                .push(Block { y, b: BlockB::None }, |lost, _| sh.recycle(lost)),
         }
         sh.meters.worked(Stage::Resample, t);
         looked
@@ -426,7 +433,10 @@ impl Drop for Watch {
         sh.fq.abort();
         sh.eq.abort();
         sh.dq.abort();
-        for h in [t.b, Some(t.fe), Some(t.eq), Some(t.decode)].into_iter().flatten() {
+        for h in [t.b, Some(t.fe), Some(t.eq), Some(t.decode)]
+            .into_iter()
+            .flatten()
+        {
             let _ = h.join();
         }
     }
@@ -493,7 +503,11 @@ fn frontend_loop(sh: &Shared) {
             continue;
         }
         // the equalizer is behind: its oldest batch goes, and the one after it knows that symbols are missing
-        let batch = Batch { gen, syms, gap: false };
+        let batch = Batch {
+            gen,
+            syms,
+            gap: false,
+        };
         sh.eq.push(batch, |lost, next| {
             next.gap = true;
             sh.batches.give(lost.syms);
@@ -511,7 +525,12 @@ fn equalize_loop(sh: &Shared) {
         c.extend_from_slice(cells);
         // the decoder is behind: a strip joins the one before it while that is still queued
         sh.dq.push_merging(
-            Cells { cells: c, mode, row0, row1 },
+            Cells {
+                cells: c,
+                mode,
+                row0,
+                row1,
+            },
             |ahead, next| {
                 if ahead.mode != next.mode || ahead.row1 != next.row0 {
                     return Err(next);
@@ -540,7 +559,11 @@ fn equalize_loop(sh: &Shared) {
         if b.gap {
             e.equalize_gap();
         }
-        e.set_strips(if sh.settings.strips.load(Relaxed) { STRIP_ROWS } else { 0 });
+        e.set_strips(if sh.settings.strips.load(Relaxed) {
+            STRIP_ROWS
+        } else {
+            0
+        });
         e.set_doubt(sh.settings.hide.load(Relaxed));
         e.equalize(b.syms, &mut on_cells, &mut done);
         if e.osd().packets != link_packets {
@@ -576,11 +599,17 @@ fn decode_loop(sh: &Shared, sink: FrameSink) {
         hiding = hide;
         let rows = f.row1 - f.row0;
         let into = &mut pic[y0 * line..y1 * line];
-        let mut h = hide
-            .then(|| hidden.from(m, f.row0, hdz::blocks::HIDE_LIMIT, hdz::blocks::HIDE_COLOUR));
+        let mut h =
+            hide.then(|| hidden.from(m, f.row0, hdz::blocks::HIDE_LIMIT, hdz::blocks::HIDE_COLOUR));
         hdz::decode_rows(m, &f.cells, into, 0, rows, None, h.as_mut());
         let finished = f.row1 == m.rows;
-        sink(&Frame { rgbx: &pic[..line * m.h as usize], mode: m, y0, y1, finished });
+        sink(&Frame {
+            rgbx: &pic[..line * m.h as usize],
+            mode: m,
+            y0,
+            y1,
+            finished,
+        });
         if finished {
             sh.meters.decoded.fetch_add(1, Relaxed);
         }
@@ -616,8 +645,16 @@ mod tests {
                 }
             })
         };
-        let settings = Arc::new(Settings { strips: AtomicBool::new(true), hide: AtomicBool::new(false) });
-        let setup = Setup { shift_hz: -2e6, antennas, band: Band::Wide, full: Full::Wait };
+        let settings = Arc::new(Settings {
+            strips: AtomicBool::new(true),
+            hide: AtomicBool::new(false),
+        });
+        let setup = Setup {
+            shift_hz: -2e6,
+            antennas,
+            band: Band::Wide,
+            full: Full::Wait,
+        };
         let mut watch = Watch::new(setup, settings, sink);
         let mut dec = hdz::Decoder::new(hdz::DecoderOptions {
             offset_hz: -2e6,
@@ -633,14 +670,30 @@ mod tests {
             let (da, mut db) = (a.clone(), b.clone());
             prep.process(&mut db, PAIRS);
             let iq_b = (antennas == Antennas::Combine).then_some(&db[..]);
-            dec.push(&da, PAIRS, &mut |rgbx: &[u8], _: &'static Mode| want.push(rgbx.to_vec()), iq_b);
-            watch.bank(if two { Samples::Two(&mut a, &mut b) } else { Samples::One(&mut a) });
+            dec.push(
+                &da,
+                PAIRS,
+                &mut |rgbx: &[u8], _: &'static Mode| want.push(rgbx.to_vec()),
+                iq_b,
+            );
+            watch.bank(if two {
+                Samples::Two(&mut a, &mut b)
+            } else {
+                Samples::One(&mut a)
+            });
         }
         let st = watch.finish();
         let got = frames.lock().unwrap();
-        assert!(st.fe.locked && want.len() >= 20, "{} frames from the decoder", want.len());
+        assert!(
+            st.fe.locked && want.len() >= 20,
+            "{} frames from the decoder",
+            want.len()
+        );
         assert_eq!(got.len(), want.len());
-        assert!(got.iter().zip(&want).all(|(g, w)| g == w), "a frame differs");
+        assert!(
+            got.iter().zip(&want).all(|(g, w)| g == w),
+            "a frame differs"
+        );
     }
 
     #[test]

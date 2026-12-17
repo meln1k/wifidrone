@@ -128,7 +128,11 @@ mod tests {
         let (w, h) = (960, 720);
         let mut pic = vec![7u8; w * h * 4];
         // 'A' at row 0, column 0 of the 50 x 18 grid: x from 20 * 0.75 = 15, y from 40
-        let mut osd = Osd { cols: 50, rows: 18, ..Osd::default() };
+        let mut osd = Osd {
+            cols: 50,
+            rows: 18,
+            ..Osd::default()
+        };
         osd.cell[0][0] = b'A' as u16;
         font.draw(&osd, &mut pic, w, h);
         let changed: Vec<(usize, usize)> = (0..w * h)
