@@ -8,6 +8,10 @@
 //! halves for two threads (as fpvDROID's radio runs `push_sync` and `equalize`), joined by `EqBatch`es of `EqIn`.
 
 use crate::band::{msps, Band};
+use crate::carriers::{
+    self, bin, carrier, decision_bits, B0, COMB_STEP, EDGE, END, LINK, MID, N_BAND as NB,
+    N_COMB as NC, N_GAINS, N_PILOTS, QUARTER,
+};
 use crate::channel::channel_gain;
 use crate::complex::{Cd, Cf};
 use crate::datalink::{DataLink, Osd};
@@ -20,16 +24,12 @@ use crate::mode::{
 use crate::mrc::Mrc;
 use crate::resample::{ramp, Resampler};
 use crate::symbol_kind::{Place, Shares, SymbolKinds};
-use crate::tables::{CP, DATA_CELL, N, PILOTS, PILOT_SIGNS, T, XOR_PATTERN};
+use crate::tables::{CP, DATA_CELL, N, PILOTS, PILOT_SIGNS, T};
 use std::collections::VecDeque;
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
-
-/// The band's carriers (-444 .. 444) and its comb carriers.
-pub const NB: usize = 889;
-pub const NC: usize = 112;
 
 /// What the equalizer is given for a frame's picture rows row0 <= r < row1: their cells (one byte each: the four
 /// stream bits, doubt.rs's doubts above them), the VTX's mode, row0, row1.
@@ -191,16 +191,6 @@ const PREFIX_LINE: f64 = 0.5;
 const LOOK_LINE: f64 = 0.49;
 const PIECE: usize = 32;
 
-const fn carrier(j: i32) -> i32 {
-    j - 513
-}
-const fn bin(k: i32) -> i32 {
-    k + 513
-}
-const B0: usize = bin(-444) as usize;
-const MID: usize = bin(0) as usize;
-const END: usize = B0 + NB;
-
 fn any_cycle(m: &Mode) -> u32 {
     (1u32 << m.long_every) - 1
 }
@@ -228,19 +218,19 @@ fn late_header(m: &Mode, gap: u64) -> bool {
     n >= 1 && late > 0 && late <= (m.picture_from - 16) as i64
 }
 
-/// Carrier sets of ofdm.py, as bin lists / masks.
+/// What the decoder reads off the carriers' roles (`carriers::layout`), as bin lists and masks.
 struct Layout {
-    pil: [usize; 24],
-    comb: [usize; 112],
+    c: &'static carriers::Layout,
+    /// the cells every pilot phase carries
     all_data: [u8; N],
-    scale_f: [f32; N],
     all_data_f: [f32; N],
-    occupied: Vec<i32>,
-    hole: Vec<i32>,
-    n_scale: i32,
     n_all_data: i32,
-    gx: [[u8; N]; 4],
-    n_cell: [usize; 4],
+    /// the data carriers off the comb: the symbol's power is read on them
+    scale_f: [f32; N],
+    n_scale: i32,
+    /// carriers of the band but its empty centre, and those of the centre but carrier 0
+    occupied: Vec<i32>,
+    empty: Vec<i32>,
     /// Pieces of at most PIECE cells whose carriers are next to each other, with the decisions laid out from the
     /// highest carrier down: (from, len).
     piece: [Vec<(u16, u8)>; 4],
@@ -249,69 +239,46 @@ struct Layout {
 fn lay() -> &'static Layout {
     static L: OnceLock<Layout> = OnceLock::new();
     L.get_or_init(|| {
+        let c = carriers::layout();
         let mut l = Layout {
-            pil: [0; 24],
-            comb: [0; 112],
+            c,
             all_data: [0; N],
-            scale_f: [0.0; N],
             all_data_f: [0.0; N],
-            occupied: vec![],
-            hole: vec![],
-            n_scale: 0,
             n_all_data: 0,
-            gx: [[0; N]; 4],
-            n_cell: [0; 4],
+            scale_f: [0.0; N],
+            n_scale: 0,
+            occupied: vec![],
+            empty: vec![],
             piece: Default::default(),
         };
-        for i in 0..24 {
-            l.pil[i] = bin(PILOTS[i] as i32) as usize;
-        }
-        let mut n = 0;
         for j in 0..N {
             let k = carrier(j as i32);
-            let is_pil = PILOTS.contains(&(k as i16));
-            let band = k.abs() <= 444;
-            if band && k.rem_euclid(8) == 4 {
-                l.comb[n] = j;
-                n += 1;
-            }
-            let data = band && k.abs() >= 12 && !is_pil;
-            let scale = data && k.rem_euclid(8) != 4;
+            let scale = c.data[j] && k.rem_euclid(COMB_STEP) != 4;
             let all = DATA_CELL[0][j] & DATA_CELL[1][j] & DATA_CELL[2][j] & DATA_CELL[3][j];
             l.all_data[j] = all;
-            if band && !(-8..=3).contains(&k) {
-                l.occupied.push(k);
-            }
-            l.n_scale += scale as i32;
+            l.all_data_f[j] = all as f32;
             l.n_all_data += all as i32;
             l.scale_f[j] = scale as i32 as f32;
-            l.all_data_f[j] = all as f32;
-            if (-8..=3).contains(&k) && k != 0 {
-                l.hole.push(k);
+            l.n_scale += scale as i32;
+            if c.band[j] && !c.hole[j] {
+                l.occupied.push(k);
+            }
+            if c.hole[j] && k != 0 {
+                l.empty.push(k);
             }
         }
         for ph in 0..4 {
-            let mut cell = vec![];
-            for j in (0..N).rev() {
-                let fi = XOR_PATTERN[ph][j] >> 2;
-                let fq = XOR_PATTERN[ph][j] & 3;
-                l.gx[ph][j] = (fi >= 2) as u8
-                    | ((fq >= 2) as u8) << 1
-                    | ((fi == 0 || fi == 3) as u8) << 2
-                    | ((fq == 0 || fq == 3) as u8) << 3;
-                let k = carrier(j as i32);
-                if DATA_CELL[ph][j] != 0 && k.abs() <= 444 {
-                    cell.push(j);
-                }
-            }
-            l.n_cell[ph] = cell.len();
+            let cell = &c.cell[ph][..c.n_cell[ph]];
             let mut i = 0;
             while i < cell.len() {
                 let mut len = 1;
-                while i + len < cell.len() && len < PIECE && cell[i + len] == cell[i] - len {
+                while i + len < cell.len()
+                    && len < PIECE
+                    && cell[i + len] as usize == cell[i] as usize - len
+                {
                     len += 1;
                 }
-                l.piece[ph].push(((END - 1 - cell[i]) as u16, len as u8));
+                l.piece[ph].push(((END - 1 - cell[i] as usize) as u16, len as u8));
                 i += len;
             }
         }
@@ -544,14 +511,14 @@ pub struct FrontEndSync {
     last_c: f64,
     last_w: f64,
     have_ref: bool,
-    pref: [[Cf; 24]; 2],
+    pref: [[Cf; N_PILOTS]; 2],
     bad: i32,
     sym_in: u64,
     sq: [Vec<Cf>; 2],
     win_ph: Vec<u8>,
     ph_votes: [f32; 4],
-    h2_sum: [[Cd; 112]; 2],
-    h2_cnt: [i32; 112],
+    h2_sum: [[Cd; NC]; 2],
+    h2_cnt: [i32; NC],
     noise: [f32; 2],
     fft_buf: Vec<Cf>,
     fr: Vec<f32>,
@@ -612,17 +579,17 @@ impl FrontEndSync {
             last_c: 0.0,
             last_w: 0.0,
             have_ref: false,
-            pref: [[Cf::default(); 24]; 2],
+            pref: [[Cf::default(); N_PILOTS]; 2],
             bad: 0,
             sym_in: 0,
             sq: [
-                vec![Cf::default(); avg * 28],
-                vec![Cf::default(); two(avg * 28)],
+                vec![Cf::default(); avg * QUARTER],
+                vec![Cf::default(); two(avg * QUARTER)],
             ],
             win_ph: vec![0; avg],
             ph_votes: [0.0; 4],
-            h2_sum: [[Cd::default(); 112]; 2],
-            h2_cnt: [0; 112],
+            h2_sum: [[Cd::default(); NC]; 2],
+            h2_cnt: [0; NC],
             noise: [0.0; 2],
             fft_buf: vec![Cf::default(); N],
             fr: vec![0.0; N],
@@ -793,11 +760,11 @@ impl FrontEndSync {
             for &k in &l.occupied {
                 o += p[((k + 1 + d) & (N as i32 - 1)) as usize];
             }
-            for &k in &l.hole {
+            for &k in &l.empty {
                 h += p[((k + 1 + d) & (N as i32 - 1)) as usize];
             }
             o /= l.occupied.len() as f64;
-            h /= l.hole.len() as f64;
+            h /= l.empty.len() as f64;
             if o - h > best_score {
                 best_score = o - h;
                 best_d = d;
@@ -832,8 +799,8 @@ impl FrontEndSync {
         self.sym_in = 0;
         self.last_frame_sym = 0;
         self.seen_frames = self.shared.frames.load(Relaxed);
-        self.h2_sum = [[Cd::default(); 112]; 2];
-        self.h2_cnt = [0; 112];
+        self.h2_sum = [[Cd::default(); NC]; 2];
+        self.h2_cnt = [0; NC];
     }
 
     /// Missing samples moved the symbols: the window onto them there (the carrier, clock and channel kept), unless
@@ -919,17 +886,17 @@ impl FrontEndSync {
                 return;
             }
             let t0 = if S::OWN { Some(Instant::now()) } else { None };
-            let sqb = (self.sym_in % self.avg as u64) as usize * 28;
+            let sqb = (self.sym_in % self.avg as u64) as usize * QUARTER;
             if self.sym_in >= self.avg as u64 {
                 // the symbol leaving the window takes its pilots with it
                 let ph = self.win_ph[(self.sym_in % self.avg as u64) as usize] as usize;
                 for x in 0..self.ants {
-                    for n in (ph..112).step_by(4) {
+                    for n in (ph..NC).step_by(4) {
                         let q = self.sq[x][sqb + n / 4];
                         self.h2_sum[x][n] = self.h2_sum[x][n] - Cd::new(q.re as f64, q.im as f64);
                     }
                 }
-                for n in (ph..112).step_by(4) {
+                for n in (ph..NC).step_by(4) {
                     self.h2_cnt[n] -= 1;
                 }
             }
@@ -938,12 +905,12 @@ impl FrontEndSync {
 
             // common phase and timing slope from the continual pilots against their running reference (two antennas:
             // each over its own antenna's reference, the two added: phase and timing are common)
-            let mut mg = [0f32; 24];
-            let mut phi = [0f32; 24];
+            let mut mg = [0f32; N_PILOTS];
+            let mut phi = [0f32; N_PILOTS];
             if !self.have_ref {
                 for x in 0..self.ants {
-                    for i in 0..24 {
-                        let j = l.pil[i] as i64;
+                    for i in 0..N_PILOTS {
+                        let j = l.c.pil[i] as i64;
                         let f = ((j + (N / 2) as i64) & (N as i64 - 1)) as usize;
                         self.pref[x][i] = Cf::new(self.tr[x][f], self.ti[x][f])
                             * Cf::polar(1.0, (wph * (j - (N / 2) as i64) as f64) as f32);
@@ -951,8 +918,8 @@ impl FrontEndSync {
                 }
                 self.have_ref = true;
             }
-            for i in 0..24 {
-                let j = l.pil[i] as i64;
+            for i in 0..N_PILOTS {
+                let j = l.c.pil[i] as i64;
                 let f = ((j + (N / 2) as i64) & (N as i64 - 1)) as usize;
                 let (pr, pi) = (self.pref[0][i].re, self.pref[0][i].im);
                 let (t0r, t0i) = (self.tr[0][f], self.ti[0][f]);
@@ -973,9 +940,9 @@ impl FrontEndSync {
             for i in 0..23 {
                 num += wrap_fast(phi[i + 1] - phi[i]);
             }
-            let g0 = num / (PILOTS[23] - PILOTS[0]) as f32;
+            let g0 = num / (PILOTS[N_PILOTS - 1] - PILOTS[0]) as f32;
             let (mut sre, mut sim, mut mag) = (0f32, 0f32, 0f32);
-            for i in 0..24 {
+            for i in 0..N_PILOTS {
                 phi[i] = wrap_fast(phi[i] - g0 * PILOTS[i] as f32);
                 let (sn, cs) = sincos_fast(phi[i]);
                 sre += mg[i] * cs;
@@ -985,7 +952,7 @@ impl FrontEndSync {
             let c0 = atan2_fast(sim, sre);
             let coherence = (sre * sre + sim * sim).sqrt() / (mag + 1e-30);
             let (mut sk, mut sa, mut skk, mut ska) = (0f32, 0f32, 0f32, 0f32);
-            for i in 0..24 {
+            for i in 0..N_PILOTS {
                 let k = PILOTS[i] as f32;
                 let an = wrap_fast(phi[i] - c0);
                 sk += k;
@@ -993,8 +960,8 @@ impl FrontEndSync {
                 skk += k * k;
                 ska += k * an;
             }
-            let g1 = (24.0 * ska - sk * sa) / (24.0 * skk - sk * sk);
-            let c1 = (sa - g1 * sk) / 24.0;
+            let g1 = (N_PILOTS as f32 * ska - sk * sa) / (N_PILOTS as f32 * skk - sk * sk);
+            let c1 = (sa - g1 * sk) / N_PILOTS as f32;
             let c = c0 as f64 + c1 as f64;
             let g = g0 as f64 + g1 as f64;
             // The pilots lose coherence with their reference when the channel changes faster than it follows (the
@@ -1064,19 +1031,19 @@ impl FrontEndSync {
             let ex = |x: usize| if x == 0 { &inp.band } else { &inp.band_b };
             if good {
                 for x in 0..ants {
-                    for i in 0..24 {
+                    for i in 0..N_PILOTS {
                         let p = self.pref[x][i];
-                        self.pref[x][i] = p + (ex(x)[l.pil[i] - B0] - p).scale(1.0 / 64.0);
+                        self.pref[x][i] = p + (ex(x)[l.c.pil[i] - B0] - p).scale(1.0 / 64.0);
                     }
                 }
             }
             // each antenna's noise, from the carriers that carry nothing: for the status, and the weights
             for x in 0..ants {
                 let mut pw = 0f32;
-                for &k in &l.hole {
+                for &k in &l.empty {
                     pw += ex(x)[bin(k) as usize - B0].norm();
                 }
-                pw /= l.hole.len() as f32;
+                pw /= l.empty.len() as f32;
                 let nz = self.noise[x];
                 self.noise[x] = if nz < 0.0 {
                     pw
@@ -1108,19 +1075,19 @@ impl FrontEndSync {
             let mut best = -1f32;
             if ask {
                 for b in 0..4 {
-                    let mut pw = [0f32; 28];
-                    for n in 0..28 {
-                        pw[n] = inp.band[l.comb[b + 4 * n] - B0].norm();
+                    let mut pw = [0f32; QUARTER];
+                    for n in 0..QUARTER {
+                        pw[n] = inp.band[l.c.comb[b + 4 * n] - B0].norm();
                     }
                     if ants == 2 {
-                        for n in 0..28 {
-                            pw[n] += inp.band_b[l.comb[b + 4 * n] - B0].norm();
+                        for n in 0..QUARTER {
+                            pw[n] += inp.band_b[l.c.comb[b + 4 * n] - B0].norm();
                         }
                     }
                     let mut med = 0f32;
-                    for i in 0..28 {
+                    for i in 0..QUARTER {
                         let mut rank = 0;
-                        for j in 0..28 {
+                        for j in 0..QUARTER {
                             rank += (pw[j] < pw[i]) as i32;
                         }
                         med += if rank == 13 || rank == 14 { pw[i] } else { 0.0 };
@@ -1146,14 +1113,14 @@ impl FrontEndSync {
             let ph = ((best_off as i32 - (self.sym_in % 4) as i32) % 4 + 4) % 4;
             self.win_ph[(self.sym_in % self.avg as u64) as usize] = ph as u8;
             for x in 0..ants {
-                for n in (ph as usize..112).step_by(4) {
-                    let z = ex(x)[l.comb[n] - B0];
+                for n in (ph as usize..NC).step_by(4) {
+                    let z = ex(x)[l.c.comb[n] - B0];
                     let q = z * z;
                     self.sq[x][sqb + n / 4] = q;
                     self.h2_sum[x][n] += Cd::new(q.re as f64, q.im as f64);
                 }
             }
-            for n in (ph as usize..112).step_by(4) {
+            for n in (ph as usize..NC).step_by(4) {
                 self.h2_cnt[n] += 1;
             }
             self.sym_in += 1;
@@ -1163,13 +1130,13 @@ impl FrontEndSync {
                 out = self.sym_in - self.look as u64;
                 inp.ph = self.win_ph[((out - 1) % self.avg as u64) as usize];
                 inp.dc = (-(self.offset_hz + self.cfo + self.sp) / self.sp) as f32;
-                for n in 0..112 {
+                for n in 0..NC {
                     inp.h2r[n] = self.h2_sum[0][n].re as f32;
                     inp.h2i[n] = self.h2_sum[0][n].im as f32;
                     inp.cnt[n] = self.h2_cnt[n] as f32;
                 }
                 if ants == 2 {
-                    for n in 0..112 {
+                    for n in 0..NC {
                         inp.h2r_b[n] = self.h2_sum[1][n].re as f32;
                         inp.h2i_b[n] = self.h2_sum[1][n].im as f32;
                     }
@@ -1257,22 +1224,22 @@ struct Rows {
 
 /// One antenna's channel as channel_gain leaves it, kept between the symbols that share it.
 struct Gain {
-    amp: [f32; 113],
-    ur: [f32; 112],
-    ui: [f32; 112],
-    g_re: [f32; 896],
-    g_im: [f32; 896],
-    a2: [f32; 896],
+    amp: [f32; NC + 1],
+    ur: [f32; NC],
+    ui: [f32; NC],
+    g_re: [f32; N_GAINS],
+    g_im: [f32; N_GAINS],
+    a2: [f32; N_GAINS],
 }
 impl Default for Gain {
     fn default() -> Self {
         Gain {
-            amp: [0.0; 113],
-            ur: [0.0; 112],
-            ui: [0.0; 112],
-            g_re: [0.0; 896],
-            g_im: [0.0; 896],
-            a2: [0.0; 896],
+            amp: [0.0; NC + 1],
+            ur: [0.0; NC],
+            ui: [0.0; NC],
+            g_re: [0.0; N_GAINS],
+            g_im: [0.0; N_GAINS],
+            a2: [0.0; N_GAINS],
         }
     }
 }
@@ -1669,7 +1636,7 @@ impl Equalizer {
         // over a cycle, and working them out was over half the equalizer's time
         let fresh = !self.gain_ok || s.is_multiple_of(GAIN_EVERY);
         self.gain_ok = true;
-        const DL_N: usize = ((-12 + 444) / 8) as usize; // the comb carrier next to the data link's cells
+        const DL_N: usize = ((*LINK.start() - 1 + EDGE) / COMB_STEP) as usize; // the comb carrier next to the link's cells
         let mut dl = [Cf::default(); 3];
         let mut pw = 0f32;
         let sf = &l.scale_f[B0..B0 + NB];
@@ -1762,7 +1729,7 @@ impl Equalizer {
                 let h1 =
                     Cf::new(g1.ur[DL_N], -g1.ui[DL_N]).scale(k1 * inv / (g1.amp[DL_N] + 1e-30));
                 for (i, v) in dl.iter_mut().enumerate() {
-                    let at = bin(-9 - i as i32) as usize - B0;
+                    let at = bin(*LINK.end() - i as i32) as usize - B0;
                     *v = band[at] * h0 + band_b[at] * h1;
                 }
             }
@@ -1771,10 +1738,10 @@ impl Equalizer {
             // each antenna's signal for the status: its channel's mean power over the comb carriers
             for x in 0..if sec.is_some() { 2 } else { 1 } {
                 let mut p = 0f32;
-                for &a in &self.gain[x].amp[..112] {
+                for &a in &self.gain[x].amp[..NC] {
                     p += a * a;
                 }
-                p /= 112.0;
+                p /= NC as f32;
                 let m = self.shared.signal(x);
                 self.shared.set_signal(
                     x,
@@ -1796,8 +1763,8 @@ impl Equalizer {
         let mut sc = [0f32; 2];
         for (half, scv) in sc.iter_mut().enumerate() {
             let mut vote = 0;
-            for i in half * 12..half * 12 + 12 {
-                vote += PILOT_SIGNS[i] as i32 * if self.eq[l.pil[i]].re > 0.0 { 1 } else { -1 };
+            for i in half * N_PILOTS / 2..(half + 1) * N_PILOTS / 2 {
+                vote += PILOT_SIGNS[i] as i32 * if self.eq[l.c.pil[i]].re > 0.0 { 1 } else { -1 };
             }
             *scv = ((if vote < 0 { -1.0 } else { 1.0 }) / self.pow_avg.sqrt()) as f32;
         }
@@ -1970,16 +1937,12 @@ impl Equalizer {
     fn take_cells<const DOUBT: bool>(&mut self, ph: usize, scale: &[f32; 2], err: f32) {
         let l = lay();
         let mut c = [0u8; NB + PIECE]; // carrier j's at [END - 1 - j]; the last piece is read on past them
-        let gx = &l.gx[ph];
+        let gx = &l.c.gx[ph];
         for (half, &k) in scale.iter().enumerate() {
             let (a, b) = if half == 1 { (MID, END) } else { (B0, MID) };
             for j in a..b {
                 let (re, im) = (self.eq[j].re * k, self.eq[j].im * k);
-                c[END - 1 - j] = ((re > 0.0) as u8
-                    | ((im > 0.0) as u8) << 1
-                    | (((re <= -0.67) | (re > 0.67)) as u8) << 2
-                    | (((im <= -0.67) | (im > 0.67)) as u8) << 3)
-                    ^ gx[j];
+                c[END - 1 - j] = decision_bits(re, im) ^ gx[j];
             }
         }
         if DOUBT {
@@ -1997,7 +1960,7 @@ impl Equalizer {
                 &mut c,
             );
         }
-        let n = l.n_cell[ph].min(self.vtx_mode.mode().stream() - self.n_cells);
+        let n = l.c.n_cell[ph].min(self.vtx_mode.mode().stream() - self.n_cells);
         let out = &mut self.cells[self.n_cells..];
         let mut done = 0;
         for &(from, len) in &l.piece[ph] {

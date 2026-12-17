@@ -7,8 +7,8 @@
 //! adapter's own centre stay 6 to 9 dB noisier). `Hide` takes the carrier's doubts for a colour block kept by itself
 //! only: a block kept on them would be kept again and again.
 
+use crate::carriers::N_BAND as NB;
 use crate::complex::Cf;
-use crate::frontend::NB;
 
 pub const CELL_BITS: u8 = 0x0f;
 pub const SIGN_DOUBT: u8 = 0x10;

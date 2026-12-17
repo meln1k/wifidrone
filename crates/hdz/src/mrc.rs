@@ -5,10 +5,10 @@
 //! The weights are worked out with the gains, once per pilot cycle, and kept in them: a symbol is then two multiplies
 //! and a sum per carrier. The noise is a running mean of 64 symbols, so a cycle's weights are as good as a symbol's.
 
+use crate::carriers::N_GAINS;
 use crate::complex::Cf;
 
-/// The gains' carriers: the band's 889, 8 per comb gap and the last alone.
-pub const MRC_N: usize = 896;
+const MRC_N: usize = N_GAINS;
 
 pub struct Mrc {
     /// Each antenna's gain times its share of the weights, q / (q0 + q1).

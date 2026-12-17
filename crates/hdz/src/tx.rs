@@ -20,15 +20,15 @@
 //! random points come from a generator of this crate's own, so the samples are not the C++ tool's.
 
 use crate::band::msps;
+use crate::carriers::{bin, layout, LINK, N_BAND, N_COMB, N_PILOTS};
 use crate::complex::Cf;
 use crate::fft::fft1024_complex;
 use crate::mode::{
     Mode, K1080P30, K540P60, K540P90, K540P90CROP, K720P60, K960X720P60, MAX_ROWS, MAX_W, TAIL_END,
 };
-use crate::tables::{CP, DATA_CELL, DL_IDLE, DL_PERM, N, PILOTS, PILOT_SIGNS, T, XOR_PATTERN};
+use crate::tables::{CP, DL_IDLE, DL_PERM, N, PILOT_SIGNS, T};
 use std::collections::VecDeque;
 use std::f64::consts::PI;
-use std::sync::OnceLock;
 
 /// The adapter's sample rate.
 pub const FS: f64 = 40e6;
@@ -213,66 +213,6 @@ pub fn encode(p: &Picture, m: &Mode, cells: &mut Vec<u8>) {
 }
 
 // ---- the carriers ----
-
-/// Which carriers carry what, as the decoder's front end lays them out. Bin j (fftshifted) is carrier j - 513.
-pub struct Layout {
-    pub band: [bool; N],
-    pub pilot: [bool; N],
-    pub data: [bool; N],
-    pub hole: [bool; N],
-    pub comb: [usize; 112],
-    /// Per pilot phase: the XOR pattern as the decoder's four decision bits.
-    pub gx: [[u8; N]; 4],
-    /// Per pilot phase: the bins with a picture cell, from the highest down.
-    pub cell: [[u16; N]; 4],
-    pub n_cell: [usize; 4],
-}
-
-impl Layout {
-    fn new() -> Self {
-        let mut l = Layout {
-            band: [false; N],
-            pilot: [false; N],
-            data: [false; N],
-            hole: [false; N],
-            comb: [0; 112],
-            gx: [[0; N]; 4],
-            cell: [[0; N]; 4],
-            n_cell: [0; 4],
-        };
-        let mut n = 0;
-        for j in 0..N {
-            let k = j as i32 - 513;
-            l.band[j] = k.abs() <= 444;
-            l.pilot[j] = PILOTS.contains(&(k as i16));
-            l.data[j] = l.band[j] && k.abs() >= 12 && !l.pilot[j];
-            l.hole[j] = (-8..=3).contains(&k);
-            if l.band[j] && k.rem_euclid(8) == 4 {
-                l.comb[n] = j;
-                n += 1;
-            }
-        }
-        for ph in 0..4 {
-            for j in (0..N).rev() {
-                let (fi, fq) = (XOR_PATTERN[ph][j] >> 2, XOR_PATTERN[ph][j] & 3);
-                l.gx[ph][j] = (fi >= 2) as u8
-                    | ((fq >= 2) as u8) << 1
-                    | ((fi == 0 || fi == 3) as u8) << 2
-                    | ((fq == 0 || fq == 3) as u8) << 3;
-                if DATA_CELL[ph][j] != 0 && l.band[j] {
-                    l.cell[ph][l.n_cell[ph]] = j as u16;
-                    l.n_cell[ph] += 1;
-                }
-            }
-        }
-        l
-    }
-}
-
-pub fn layout() -> &'static Layout {
-    static L: OnceLock<Box<Layout>> = OnceLock::new();
-    L.get_or_init(|| Box::new(Layout::new()))
-}
 
 /// The 16QAM point whose decision bits (re > 0, im > 0, |re| outer, |im| outer) are `bits`: levels 0.447 and 0.894,
 /// a mean power of 1.
@@ -687,7 +627,7 @@ impl Transmitter {
             }
         }
         let fs_ofdm = msps(o.mode.band) as f64 * 1e6;
-        let band = 889.0 * fs_ofdm / N as f64; // Hz the carriers take
+        let band = N_BAND as f64 * fs_ofdm / N as f64; // Hz the carriers take
         let sigma = o.level * (FS / band / 10f64.powf(o.snr_db / 10.0) / 2.0).sqrt(); // per component
         let step = fs_ofdm / FS * (1.0 - o.clock_ppm * 1e-6);
         Transmitter {
@@ -860,7 +800,7 @@ impl Transmitter {
         let ph = pilot_phase(self.sym);
         let mut scattered = [false; N];
         let mut n = ph;
-        while n < 112 {
+        while n < N_COMB {
             let j = l.comb[n];
             n += 4;
             if l.hole[j] {
@@ -877,8 +817,8 @@ impl Transmitter {
             );
             scattered[j] = true;
         }
-        for i in 0..24 {
-            v[(PILOTS[i] as i32 + 513) as usize] = Cf::new(PILOT_SIGNS[i] as f32, 0.0);
+        for i in 0..N_PILOTS {
+            v[l.pil[i]] = Cf::new(PILOT_SIGNS[i] as f32, 0.0);
         }
         for j in 0..N {
             if !l.band[j] || l.pilot[j] || scattered[j] || l.hole[j] {
@@ -905,15 +845,15 @@ impl Transmitter {
             }
         }
         if let Some(link) = &mut self.link {
-            for k in (-11..=-9).rev() {
-                v[(k + 513) as usize] = link.next_cell();
+            for k in LINK.rev() {
+                v[bin(k) as usize] = link.next_cell();
             }
         }
         // the symbol in time: carrier K at FFT index K (an inverse FFT by the forward one, conjugated)
         let mut x = [Cf::default(); N];
         let mut used = 0;
         for j in 0..N {
-            x[(j + N - 513) % N] = v[j].conj();
+            x[(j + N - bin(0) as usize) % N] = v[j].conj();
             used += (v[j].norm() > 0.0) as i32;
         }
         fft1024_complex(&mut x);

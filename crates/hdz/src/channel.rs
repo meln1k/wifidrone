@@ -4,11 +4,13 @@
 //! carrier of it by up to 90 degrees, and unwrapping through it took the wrong root now and then).
 
 use crate::band::Band;
+use crate::carriers::{comb_carrier, COMB_STEP, EDGE, N_COMB, N_GAINS};
 
 /// The comb carrier with a neighbour each side (1..110) within 1.5 carriers of the adapter's DC at carrier dc.
 fn dc_comb(dc: f32) -> Option<usize> {
-    let n = ((dc + 444.0) / 8.0).round() as i32; // the comb carriers are -444 + 8 n
-    (n > 0 && n < 111 && ((-444 + 8 * n) as f32 - dc).abs() <= 1.5).then_some(n as usize)
+    let n = ((dc + EDGE as f32) / COMB_STEP as f32).round() as i32;
+    (n > 0 && n < N_COMB as i32 - 1 && (comb_carrier(n as usize) as f32 - dc).abs() <= 1.5)
+        .then_some(n as usize)
 }
 
 /// exp(i t)
@@ -31,7 +33,7 @@ fn half_angle(c: f32, sign_of: f32) -> (f32, f32) {
 /// signs drop out) summed, and its half angle. Mostly the FFT window's place in the prefix.
 fn mean_turn(ur: &[f32], ui: &[f32]) -> Turn {
     let (mut sr, mut si) = (0f32, 0f32);
-    for n in 0..111 {
+    for n in 0..N_COMB - 1 {
         let ar = ur[n + 1] * ur[n] + ui[n + 1] * ui[n];
         let ai = ui[n + 1] * ur[n] - ur[n + 1] * ui[n];
         sr += ar * ar - ai * ai;
@@ -68,7 +70,7 @@ fn fill_from_neighbours(n: usize, t: Turn, amp: &mut [f32], ur: &mut [f32], ui: 
 /// turned on by t.
 fn unwrap(ur: &mut [f32], ui: &mut [f32], t: Turn) {
     let (mut pr, mut pi, mut sign) = (ur[0], ui[0], 1f32);
-    for n in 1..112 {
+    for n in 1..N_COMB {
         let d = (ur[n] * pr + ui[n] * pi) * t.r + (ui[n] * pr - ur[n] * pi) * t.i;
         pr = ur[n];
         pi = ui[n];
@@ -79,8 +81,8 @@ fn unwrap(ur: &mut [f32], ui: &mut [f32], t: Turn) {
 }
 
 /// From the scattered pilots' sums over the channel window (per comb carrier: h2, the pilots squared, summed, and cnt,
-/// how many), in `band`, the samples' 0 Hz at carrier dc. Per comb carrier: amp (113, the last repeated) and the
-/// rotation (ur, ui); per carrier of the band (896): g = exp(-i rot) / amplitude, and with a2 the amplitude squared.
+/// how many), in `band`, the samples' 0 Hz at carrier dc. Per comb carrier: amp (one more, the last repeated) and
+/// the rotation (ur, ui); per gain (N_GAINS): g = exp(-i rot) / amplitude, and with a2 the amplitude squared.
 #[allow(clippy::too_many_arguments)]
 pub fn channel_gain(
     h2r: &[f32],
@@ -88,17 +90,17 @@ pub fn channel_gain(
     cnt: &[f32],
     dc: f32,
     band: Band,
-    amp: &mut [f32; 113],
-    ur: &mut [f32; 112],
-    ui: &mut [f32; 112],
-    g_re: &mut [f32; 896],
-    g_im: &mut [f32; 896],
-    a2: Option<&mut [f32; 896]>,
+    amp: &mut [f32; N_COMB + 1],
+    ur: &mut [f32; N_COMB],
+    ui: &mut [f32; N_COMB],
+    g_re: &mut [f32; N_GAINS],
+    g_im: &mut [f32; N_GAINS],
+    a2: Option<&mut [f32; N_GAINS]>,
 ) {
     // amplitude sqrt |h2| and rotation exp(i a / 2), a = arg h2 unwrapped over the carriers, without atan2: of the two
     // square roots of h2 / |h2|, the one nearer the last
-    let (h2r, h2i, cnt) = (&h2r[..112], &h2i[..112], &cnt[..112]);
-    for n in 0..112 {
+    let (h2r, h2i, cnt) = (&h2r[..N_COMB], &h2i[..N_COMB], &cnt[..N_COMB]);
+    for n in 0..N_COMB {
         let hr = if cnt[n] > 0.0 { h2r[n] / cnt[n] } else { 1.0 };
         let hi = if cnt[n] > 0.0 { h2i[n] / cnt[n] } else { 0.0 };
         let m = (hr * hr + hi * hi).sqrt();
@@ -116,24 +118,24 @@ pub fn channel_gain(
     if let Some(f) = fill {
         fill_from_neighbours(f, turn, amp, ur, ui);
     }
-    amp[112] = amp[111];
+    amp[N_COMB] = amp[N_COMB - 1];
     unwrap(ur, ui, if along { turn } else { NO_TURN });
     // linear in between comb carriers: carrier i of a gap of 8 is multiplied by exp(-i rot) x step^i / amplitude,
     // step the 8th root of the turn to the next comb carrier (three half angles)
-    let (mut sr, mut si) = ([0f32; 112], [0f32; 112]);
-    for n in 0..111 {
+    let (mut sr, mut si) = ([0f32; N_COMB], [0f32; N_COMB]);
+    for n in 0..N_COMB - 1 {
         sr[n] = ur[n + 1] * ur[n] + ui[n + 1] * ui[n];
         si[n] = ui[n + 1] * ur[n] - ur[n + 1] * ui[n];
     }
-    sr[111] = 1.0;
-    si[111] = 0.0;
+    sr[N_COMB - 1] = 1.0;
+    si[N_COMB - 1] = 0.0;
     for _ in 0..3 {
-        for n in 0..112 {
+        for n in 0..N_COMB {
             (sr[n], si[n]) = half_angle(sr[n], si[n]);
         }
     }
     // the gains of carriers 0-3 and 4-7 of every gap (the second four are the first times step^4)
-    for n in 0..112 {
+    for n in 0..N_COMB {
         let da = (amp[n + 1] - amp[n]) / 8.0;
         let (s1r, s1i) = (sr[n], -si[n]);
         let (s2r, s2i) = (s1r * s1r - s1i * s1i, 2.0 * s1r * s1i);
@@ -153,7 +155,7 @@ pub fn channel_gain(
         }
     }
     if let Some(a2) = a2 {
-        for n in 0..112 {
+        for n in 0..N_COMB {
             let da = (amp[n + 1] - amp[n]) / 8.0;
             for i in 0..8 {
                 let a = amp[n] + da * i as f32;
