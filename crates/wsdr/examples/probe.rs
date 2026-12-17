@@ -59,7 +59,7 @@ fn run(secs: u64) -> Result<(), Box<dyn std::error::Error>> {
     })?;
     for _ in 0..secs {
         std::thread::sleep(Duration::from_secs(1));
-        let st = rx.status();
+        let st = rx.status()?;
         println!(
             "{:?} banks {} (sink {}) fs {:.1} MS/s ch {} restarts {} drops {} error {:?}",
             st.state,
@@ -73,6 +73,6 @@ fn run(secs: u64) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     rx.stop()?;
-    println!("{:#?}", rx.status());
+    println!("{:#?}", rx.status()?);
     Ok(())
 }
