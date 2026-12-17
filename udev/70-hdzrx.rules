@@ -1,0 +1,16 @@
+# hdzrx: let the logged-in user open the supported Realtek adapters with libusb (wifi-sdr's tools/70-wsdr.rules,
+# the USB ids of wifi-sdr's src/session.h). Numbered before 73-seat-late.rules, where the uaccess tag is applied.
+#   sudo cp udev/70-hdzrx.rules /etc/udev/rules.d/ && sudo udevadm control --reload   # then replug
+# (NixOS: services.udev.packages = [ hdzrx ], or the flake's nixosModules.default.)
+#
+# This only grants access. The in-kernel rtw88_8822bu driver still claims an 8812BU as a Wi-Fi card at every plug
+# (and switches it to USB 3 itself); hdzrx detaches it when it opens the adapter, but NetworkManager and the driver
+# then fight over it. Keep it off: blacklist the module (echo "blacklist rtw88_8822bu" |
+# sudo tee /etc/modprobe.d/hdzrx.conf; NixOS: boot.blacklistedKernelModules = [ "rtw88_8822bu" ]).
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0bda", ATTRS{idProduct}=="b812", TAG+="uaccess", MODE="0660"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0bda", ATTRS{idProduct}=="c812", TAG+="uaccess", MODE="0660"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0bda", ATTRS{idProduct}=="a81a", TAG+="uaccess", MODE="0660"
+# OEM-branded 8812BU: TP-Link Archer T3U Plus, T4U v3, T3U
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2357", ATTRS{idProduct}=="0138", TAG+="uaccess", MODE="0660"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2357", ATTRS{idProduct}=="0115", TAG+="uaccess", MODE="0660"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2357", ATTRS{idProduct}=="012d", TAG+="uaccess", MODE="0660"

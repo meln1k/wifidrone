@@ -14,22 +14,112 @@
       url = "github:snokvist/devourer/80f0284f5916e0945c3d0e4dbea77c25d699ab0f";
       flake = false;
     };
+    # fpvDROID itself, for the C++ reference tools (hdz_replay, kp_gen) the Rust decoder is checked against
+    fpvdroid = {
+      url = "github:Auburn/fpvDROID/ed3cde4f9d1195d3a4328e04124bd9a61e510dc2";
+      flake = false;
+    };
   };
 
-  outputs = { self, nixpkgs, wifi-sdr, devourer }:
+  outputs =
+    {
+      self,
+      nixpkgs,
+      wifi-sdr,
+      devourer,
+      fpvdroid,
+    }:
     let
-      systems = [ "x86_64-linux" "aarch64-linux" ];
-      forAll = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      lib = nixpkgs.lib;
+      systems = [
+        "x86_64-linux"
+        "aarch64-linux"
+      ];
+      forAll = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+
+      # The libraries winit and softbuffer open at run time (dlopen), for the window
+      windowLibs =
+        pkgs: with pkgs; [
+          wayland
+          libxkbcommon
+          xorg.libX11
+          xorg.libXcursor
+          xorg.libXi
+          xorg.libXrandr
+        ];
+
+      build =
+        pkgs:
+        let
+          wifiSdrSrc = pkgs.applyPatches {
+            name = "wifi-sdr-patched";
+            src = wifi-sdr;
+            patches = [ ./patches/wifi-sdr-0001-playrx-stream.patch ];
+          };
+          devourerSrc = pkgs.applyPatches {
+            name = "devourer-patched";
+            src = devourer;
+            patches = [ ./patches/devourer-0001-playrx-usb.patch ];
+          };
+          wsdr = pkgs.callPackage ./nix/wsdr.nix { inherit wifiSdrSrc devourerSrc; };
+        in
+        {
+          inherit wifiSdrSrc devourerSrc wsdr;
+          hdzrx = pkgs.callPackage ./nix/hdzrx.nix {
+            inherit wsdr;
+            windowLibs = windowLibs pkgs;
+          };
+          reference = pkgs.callPackage ./nix/reference.nix { src = fpvdroid; };
+        };
     in
     {
-      packages = forAll (pkgs: {
-        default = pkgs.hello; # replaced by the hdzrx package
+      packages = forAll (
+        pkgs:
+        let
+          b = build pkgs;
+        in
+        {
+          inherit (b)
+            wsdr
+            hdzrx
+            reference
+            wifiSdrSrc
+            devourerSrc
+            ;
+          default = b.hdzrx;
+        }
+      );
+
+      devShells = forAll (
+        pkgs:
+        let
+          b = build pkgs;
+        in
+        {
+          default = pkgs.mkShell {
+            packages = with pkgs; [
+              cargo
+              rustc
+              clippy
+              rustfmt
+              rust-analyzer
+              pkg-config
+              libusb1
+            ];
+            WSDR_PREFIX = "${b.wsdr}";
+            RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
+            LD_LIBRARY_PATH = lib.makeLibraryPath (windowLibs pkgs);
+          };
+        }
+      );
+
+      checks = forAll (pkgs: {
+        inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) hdzrx wsdr;
       });
 
-      devShells = forAll (pkgs: {
-        default = pkgs.mkShell {
-          packages = [ pkgs.cargo pkgs.rustc pkgs.clippy pkgs.rustfmt pkgs.rust-analyzer ];
-        };
-      });
+      formatter = forAll (pkgs: pkgs.nixfmt-rfc-style);
+
+      # NixOS: the udev rule (user access to the adapters) and the rtw88 driver kept off them
+      nixosModules.default = import ./nix/module.nix self;
     };
 }

@@ -17,6 +17,23 @@
         "type": "github"
       }
     },
+    "fpvdroid": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797510050,
+        "narHash": "sha256-QZa2vhreHXQl87a+WoWGf4qFYpD9PrQ55cUN+zRMtuQ=",
+        "owner": "Auburn",
+        "repo": "fpvDROID",
+        "rev": "ed3cde4f9d1195d3a4328e04124bd9a61e510dc2",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Auburn",
+        "repo": "fpvDROID",
+        "rev": "ed3cde4f9d1195d3a4328e04124bd9a61e510dc2",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1775646162,
@@ -36,6 +53,7 @@
     "root": {
       "inputs": {
         "devourer": "devourer",
+        "fpvdroid": "fpvdroid",
         "nixpkgs": "nixpkgs",
         "wifi-sdr": "wifi-sdr"
       }
