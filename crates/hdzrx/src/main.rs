@@ -180,7 +180,8 @@ fn main() -> anyhow::Result<()> {
             .name("hdzrx".into())
             .spawn(move || {
                 let r = job(out.clone());
-                if let Some(s) = &out.screen {
+                // the window stays on the last picture until it is closed, but not on a failure
+                if let (Some(s), Err(_)) = (&out.screen, &r) {
                     s.close();
                 }
                 r

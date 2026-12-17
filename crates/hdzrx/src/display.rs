@@ -16,15 +16,9 @@ use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
-use crate::osd::{Font, Grid};
+use hdz::Osd;
 
-/// The OSD screen as last received.
-#[derive(Clone)]
-pub struct OsdScreen {
-    pub cols: usize,
-    pub rows: usize,
-    pub cells: Vec<u16>, // rows × cols
-}
+use crate::osd::Font;
 
 struct Shown {
     rgbx: Vec<u8>,
@@ -32,7 +26,7 @@ struct Shown {
     h: usize,
     /// width over height to show the picture at (the VTX may say 16:9); None: its own pixels' shape
     aspect: Option<f32>,
-    osd: Option<OsdScreen>,
+    osd: Option<Osd>,
     title: String,
 }
 
@@ -74,8 +68,14 @@ impl Screen {
         self.wake();
     }
 
-    pub fn set_osd(&self, osd: Option<OsdScreen>) {
-        self.shown.lock().unwrap().osd = osd;
+    /// The OSD over the picture (None: none). Copied only when it changed.
+    pub fn set_osd(&self, osd: Option<&Osd>) {
+        let mut s = self.shown.lock().unwrap();
+        match (osd, &mut s.osd) {
+            (Some(o), Some(shown)) if o.serial == shown.serial => {}
+            (Some(o), shown) => *shown = Some(o.clone()),
+            (None, shown) => *shown = None,
+        }
     }
 
     pub fn set_aspect(&self, aspect: Option<f32>) {
@@ -91,11 +91,7 @@ impl Screen {
         }
     }
 
-    /// The window was closed (or there is none and the receiver should stop).
-    pub fn closed(&self) -> bool {
-        self.closed.load(Ordering::Relaxed)
-    }
-
+    /// The window closes (the receiver ended).
     pub fn close(&self) {
         self.closed.store(true, Ordering::Relaxed);
         self.wake();
@@ -117,6 +113,7 @@ pub fn run(screen: Arc<Screen>) -> anyhow::Result<()> {
         win: None,
         font: Font::builtin(),
         osd_on: true,
+        osd: None,
         scratch: Vec::new(),
     };
     let r = event_loop.run_app(&mut app);
@@ -136,6 +133,8 @@ struct App {
     win: Option<Win>,
     font: Font,
     osd_on: bool,
+    /// the OSD drawn, copied out of the lock
+    osd: Option<Osd>,
     scratch: Vec<u8>,
 }
 
@@ -159,7 +158,7 @@ impl ApplicationHandler<()> for App {
     }
 
     fn user_event(&mut self, el: &ActiveEventLoop, _: ()) {
-        if self.screen.closed() {
+        if self.screen.closed.load(Ordering::Relaxed) {
             el.exit();
         } else if let Some(w) = &self.win {
             w.window.request_redraw();
@@ -225,23 +224,12 @@ impl App {
             }
             self.scratch.clear();
             self.scratch.extend_from_slice(&s.rgbx);
-            if self.osd_on {
-                if let Some(o) = &s.osd {
-                    let cell = |r: usize, c: usize| o.cells[r * o.cols + c];
-                    self.font.draw(
-                        &Grid {
-                            cols: o.cols,
-                            rows: o.rows,
-                            cell: &cell,
-                        },
-                        &mut self.scratch,
-                        s.w,
-                        s.h,
-                    );
-                }
-            }
+            self.osd = if self.osd_on { s.osd.clone() } else { None };
             (s.w, s.h, s.aspect)
         };
+        if let Some(o) = &self.osd {
+            self.font.draw(o, &mut self.scratch, w, h);
+        }
         win.surface.resize(sw, sh).expect("resize the surface");
         let mut buf = win.surface.buffer_mut().expect("the surface's buffer");
         buf.fill(0);

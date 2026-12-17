@@ -56,6 +56,25 @@ pub enum Aspect {
     Wide,
 }
 
+impl Aspect {
+    /// "4:3" or "16:9" (None: the camera's, not known yet).
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Aspect::Standard => Some("4:3"),
+            Aspect::Wide => Some("16:9"),
+            Aspect::Camera => None,
+        }
+    }
+    /// Width over height (None: the camera's, not known yet).
+    pub fn ratio(self) -> Option<f32> {
+        match self {
+            Aspect::Standard => Some(4.0 / 3.0),
+            Aspect::Wide => Some(16.0 / 9.0),
+            Aspect::Camera => None,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Mode {
     /// Index in `MODES` (what makes two modes the same).
@@ -585,8 +604,8 @@ pub fn told_mode(link: &Osd, band: Band) -> Option<&'static Mode> {
         .copied()
         .find(|m| m.name == said.name && m.band == band)
 }
-/// The shape the goggles would show a picture of the mode m at: "4:3" or "16:9"; None while not known.
-pub fn picture_aspect(m: &Mode, link: &Osd) -> Option<&'static str> {
+/// The shape the goggles would show a picture of the mode m at: Standard (4:3) or Wide (16:9); None while not known.
+pub fn picture_aspect(m: &Mode, link: &Osd) -> Option<Aspect> {
     let mut a = m.shown;
     if a == Aspect::Camera && link.have_status {
         if link.status[11] == 0xAA {
@@ -596,11 +615,7 @@ pub fn picture_aspect(m: &Mode, link: &Osd) -> Option<&'static str> {
             a = Aspect::Wide;
         }
     }
-    match a {
-        Aspect::Standard => Some("4:3"),
-        Aspect::Wide => Some("16:9"),
-        Aspect::Camera => None,
-    }
+    (a != Aspect::Camera).then_some(a)
 }
 
 #[cfg(test)]

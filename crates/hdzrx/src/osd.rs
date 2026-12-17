@@ -6,6 +6,8 @@
 //! width and its rows stay where the goggles have them. The font is the goggles' Betaflight font (assets/BTFL_000.bmp:
 //! 16 × 32 glyphs of 24 × 36, the second 256 its second page; grey 7f7f7f is transparent).
 
+use hdz::Osd;
+
 const GLYPH_W: usize = 24;
 const GLYPH_H: usize = 36;
 const GLYPHS_ACROSS: usize = 16;
@@ -14,13 +16,6 @@ const GLYPHS: usize = 512;
 pub struct Font {
     /// GLYPHS × GLYPH_H × GLYPH_W pixels: 0 transparent, else 0xff000000 | B << 16 | G << 8 | R (RGBX byte order)
     px: Vec<u32>,
-}
-
-/// The OSD screen to draw: `cell(r, c)` is the character at row r, column c (+ 256 for the font's second page, 0 empty).
-pub struct Grid<'a> {
-    pub cols: usize,
-    pub rows: usize,
-    pub cell: &'a dyn Fn(usize, usize) -> u16,
 }
 
 impl Font {
@@ -77,28 +72,29 @@ impl Font {
         Ok(Font { px })
     }
 
-    /// The screen in `grid` into a w × h picture of RGBX bytes. Only the glyphs' opaque pixels change.
-    pub fn draw(&self, grid: &Grid, rgbx: &mut [u8], w: usize, h: usize) {
-        if grid.cols == 0 || grid.rows == 0 || w == 0 || h == 0 {
+    /// The OSD's screen into a w × h picture of RGBX bytes. Only the glyphs' opaque pixels change.
+    pub fn draw(&self, osd: &Osd, rgbx: &mut [u8], w: usize, h: usize) {
+        let (cols, rows) = (osd.cols.max(0) as usize, osd.rows.max(0) as usize);
+        if cols == 0 || rows == 0 || w == 0 || h == 0 {
             return;
         }
         let (sx, sy) = (w as f32 / 1280.0, h as f32 / 720.0);
-        let ox = if grid.cols == 50 {
+        let ox = if cols == 50 {
             20
         } else {
-            640 - grid.cols as i32 * GLYPH_W as i32 / 2
+            640 - cols as i32 * GLYPH_W as i32 / 2
         };
-        let oy = if grid.rows == 18 {
+        let oy = if rows == 18 {
             40
         } else {
-            360 - grid.rows as i32 * GLYPH_H as i32 / 2
+            360 - rows as i32 * GLYPH_H as i32 / 2
         };
         let col_x = |c: usize| ((ox + (c * GLYPH_W) as i32) as f32 * sx) as i32;
         let row_y = |r: usize| ((oy + (r * GLYPH_H) as i32) as f32 * sy) as i32;
-        for r in 0..grid.rows {
+        for r in 0..rows {
             let (ya, yb) = (row_y(r).max(0), row_y(r + 1).min(h as i32));
-            for c in 0..grid.cols {
-                let v = (grid.cell)(r, c) as usize & (GLYPHS - 1);
+            for c in 0..cols {
+                let v = osd.cell[r][c] as usize & (GLYPHS - 1);
                 if v == 0 {
                     continue;
                 }
@@ -132,17 +128,9 @@ mod tests {
         let (w, h) = (960, 720);
         let mut pic = vec![7u8; w * h * 4];
         // 'A' at row 0, column 0 of the 50 x 18 grid: x from 20 * 0.75 = 15, y from 40
-        let cell = |r: usize, c: usize| if r == 0 && c == 0 { b'A' as u16 } else { 0 };
-        font.draw(
-            &Grid {
-                cols: 50,
-                rows: 18,
-                cell: &cell,
-            },
-            &mut pic,
-            w,
-            h,
-        );
+        let mut osd = Osd { cols: 50, rows: 18, ..Osd::default() };
+        osd.cell[0][0] = b'A' as u16;
+        font.draw(&osd, &mut pic, w, h);
         let changed: Vec<(usize, usize)> = (0..w * h)
             .filter(|i| pic[i * 4..i * 4 + 4] != [7, 7, 7, 7])
             .map(|i| (i % w, i / w))

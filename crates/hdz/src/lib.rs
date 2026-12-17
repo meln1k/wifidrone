@@ -43,6 +43,6 @@ pub use complex::Cf;
 pub use datalink::{DataLink, Osd};
 pub use frontend::{EqBatch, EqIn, Equalizer, FrameFn, FrontEnd, FrontEndSync, Profile, Status};
 pub use hdz::{Decoder, DecoderOptions};
-pub use mode::{picture_aspect, told_mode, undecoded_mode, Mode, StatusMode, VtxMode, MODES};
+pub use mode::{picture_aspect, Aspect, told_mode, undecoded_mode, Mode, StatusMode, VtxMode, MODES};
 pub use resample::{AntennaPrep, Resampler};
 pub use select::AntennaSelect;

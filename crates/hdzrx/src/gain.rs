@@ -52,8 +52,19 @@ pub struct Looked {
     pub samples: usize,
 }
 
+impl Looked {
+    /// The level of the samples summed.
+    pub fn read(&self) -> Read {
+        let n = self.samples as f64 / HdzLevel::STRIDE as f64;
+        Read {
+            a: (self.power_a / n).sqrt(),
+            b: (self.power_b / n).sqrt(),
+        }
+    }
+}
+
 /// A stretch's level: each antenna's rms. The gain follows the stronger, or that one would overload.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Default, Debug)]
 pub struct Read {
     pub a: f64,
     pub b: f64,
@@ -95,11 +106,7 @@ impl HdzLevel {
         if (self.sum.samples as f64) < HdzGain::STRETCH_S * fs {
             return None;
         }
-        let n = self.sum.samples as f64 / Self::STRIDE as f64;
-        let r = Read {
-            a: (self.sum.power_a / n).sqrt(),
-            b: (self.sum.power_b / n).sqrt(),
-        };
+        let r = self.sum.read();
         self.sum = Looked::default();
         Some(r)
     }
