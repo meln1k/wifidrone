@@ -276,7 +276,8 @@ bool wsdr_rx_sweeping(const wsdr_rx *r) {
   }
 }
 
-// ---- the static helpers (noexcept in practice; guarded all the same) ----
+// ---- the static helpers. rate_of, in_reach and full_width shift by rate_sel: the Rust side checks it is in 0..=5
+// first (an out-of-range shift is undefined behaviour, which no try can catch) ----
 double wsdr_rate_of(int32_t rate_sel) { return wsdr::Receiver::rate_of(rate_sel); }
 int32_t wsdr_width_of(const wsdr_settings *s, bool cu) { return wsdr::Receiver::width_of(to_cpp(*s), cu); }
 double wsdr_centre_for(const wsdr_settings *s, bool cu) {

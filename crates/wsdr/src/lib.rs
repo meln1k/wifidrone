@@ -804,9 +804,15 @@ impl Receiver {
 
     // ---- receiver.h's pure helpers ----
 
-    /// Sample rate of a rate_sel: 80 MHz >> rate_sel.
-    pub fn rate_of(rate_sel: i32) -> f64 {
-        unsafe { ffi::wsdr_rate_of(rate_sel) }
+    /// The rate_sels the chip has: 0 (80 MS/s, gapped only) to 5 (2.5 MS/s).
+    pub const RATE_SELS: std::ops::RangeInclusive<i32> = 0..=5;
+
+    /// Sample rate of a rate_sel: 80 MHz >> rate_sel. None outside `RATE_SELS` (receiver.h shifts by it, and a shift
+    /// out of range is undefined behaviour in C++).
+    pub fn rate_of(rate_sel: i32) -> Option<f64> {
+        Self::RATE_SELS
+            .contains(&rate_sel)
+            .then(|| unsafe { ffi::wsdr_rate_of(rate_sel) })
     }
     /// The channel width (MHz) these settings put the chip at.
     pub fn width_of(s: &RxSettings, cu: bool) -> i32 {
@@ -818,11 +824,11 @@ impl Receiver {
     }
     /// freq lies inside the captured band, centre_for ± fs/2.
     pub fn in_reach(s: &RxSettings, cu: bool) -> bool {
-        unsafe { ffi::wsdr_in_reach(&to_c(s), cu) }
+        Self::RATE_SELS.contains(&s.rate_sel) && unsafe { ffi::wsdr_in_reach(&to_c(s), cu) }
     }
     /// The band is the channel's whole width.
     pub fn full_width(s: &RxSettings, cu: bool) -> bool {
-        unsafe { ffi::wsdr_full_width(&to_c(s), cu) }
+        Self::RATE_SELS.contains(&s.rate_sel) && unsafe { ffi::wsdr_full_width(&to_c(s), cu) }
     }
     /// The RF's centre channel (5 MHz grid) for a requested centre (Hz) at a width (MHz).
     pub fn channel_for(freq: f64, width: i32) -> i32 {
@@ -1137,8 +1143,16 @@ mod tests {
 
     #[test]
     fn helpers_match_receiver_h() {
-        assert_eq!(Receiver::rate_of(1), 40e6);
-        assert_eq!(Receiver::rate_of(5), 2.5e6);
+        assert_eq!(Receiver::rate_of(1), Some(40e6));
+        assert_eq!(Receiver::rate_of(5), Some(2.5e6));
+        // out of range: never shifted by in C++ (undefined behaviour there)
+        assert_eq!(Receiver::rate_of(-1), None);
+        assert_eq!(Receiver::rate_of(40), None);
+        let wild = RxSettings {
+            rate_sel: 40,
+            ..Default::default()
+        };
+        assert!(!Receiver::in_reach(&wild, false) && !Receiver::full_width(&wild, false));
         assert_eq!(Receiver::gain_step(false), 0.95);
         assert_eq!(Receiver::gain_of(0x50, true), 0.0);
         assert!((Receiver::gain_max(false) - 52.0 * 0.95).abs() < 1e-9);
