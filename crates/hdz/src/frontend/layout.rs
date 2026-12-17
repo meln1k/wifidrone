@@ -37,6 +37,7 @@ pub(super) fn lay() -> &'static Layout {
             empty: vec![],
             piece: Default::default(),
         };
+        #[allow(clippy::needless_range_loop)] // several arrays in step, as the C++ has it
         for j in 0..N {
             let k = carrier(j as i32);
             let scale = c.data[j] && k.rem_euclid(COMB_STEP) != 4;

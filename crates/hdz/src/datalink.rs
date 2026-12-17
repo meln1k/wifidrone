@@ -176,6 +176,7 @@ impl DataLink {
         let code = code();
         let mut nm = [0f32; 64];
         let mut dec = 0u64;
+        #[allow(clippy::needless_range_loop)] // several arrays in step, as the C++ has it
         for s in 0..64 {
             let m0 = self.pm[s >> 1] + su * code.eu[0][s] + sv * code.ev[0][s];
             let m1 = self.pm[(s >> 1) | 32] + su * code.eu[1][s] + sv * code.ev[1][s];
@@ -264,6 +265,7 @@ impl DataLink {
     fn block(&mut self) {
         let place = self.place;
         self.place = (self.place + 1) % 8;
+        #[allow(clippy::needless_range_loop)] // several arrays in step, as the C++ has it
         for i in 0..6 {
             if self.blk[2 + i] != (SYNC[i] ^ (place == 0) as u8) {
                 self.bad_sync += 1;

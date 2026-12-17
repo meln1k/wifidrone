@@ -84,7 +84,7 @@ pub struct Resampler {
     dc_blocks: i32,
 }
 
-/// (xr, xi)[i] = (iq[i] - (di, dq)) * (cr, ci)[i], and the input's I and Q added to si, sq.
+/// (xr, xi)[i] = (iq[i] - (di, dq)) * (cr, ci)[i]. Returns the sums of the input's I and Q.
 #[inline(always)]
 fn mix(
     iq: &[i16],
@@ -94,9 +94,7 @@ fn mix(
     xi: &mut [f32],
     di: f32,
     dq: f32,
-    si: &mut i32,
-    sq: &mut i32,
-) {
+) -> (i32, i32) {
     let n = xr.len();
     let (iq, cr, ci, xi) = (&iq[..2 * n], &cr[..n], &ci[..n], &mut xi[..n]);
     let (mut sa, mut sb) = (0i32, 0i32);
@@ -108,8 +106,7 @@ fn mix(
         xr[i] = a * cr[i] - b * ci[i];
         xi[i] = a * ci[i] + b * cr[i];
     }
-    *si += sa;
-    *sq += sb;
+    (sa, sb)
 }
 
 /// The adapter's sample rate: the decoder's input.
@@ -218,7 +215,7 @@ impl Resampler {
                 }
             }
             let f = self.fill;
-            mix(
+            let (si, sq) = mix(
                 iq,
                 &self.osc_r[at..],
                 &self.osc_i[at..],
@@ -226,9 +223,9 @@ impl Resampler {
                 &mut self.mix_i[f..f + m],
                 self.mean_i as f32,
                 self.mean_q as f32,
-                &mut self.sum_i,
-                &mut self.sum_q,
             );
+            self.sum_i += si;
+            self.sum_q += sq;
             self.fill += m;
             self.n += m as u64;
             iq = &iq[2 * m..];

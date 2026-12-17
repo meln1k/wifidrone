@@ -43,6 +43,7 @@ const HALF: usize = NB / 2;
 /// The running mean of each carrier's squared error to the nearest point over the symbol's mean (inv_mean: 1 over
 /// it), towards this picture symbol's where the carrier has a cell. No branches.
 fn measure(z: &[Cf], scale: &[f32; 2], cell: &[u8], inv_mean: f32, rel: &mut [f32]) {
+    #[allow(clippy::needless_range_loop)] // several arrays in step, as the C++ has it
     for half in 0..2 {
         let k = scale[half];
         let (a, b) = if half == 1 { (HALF, NB) } else { (0, HALF) };

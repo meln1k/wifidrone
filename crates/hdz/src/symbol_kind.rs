@@ -160,6 +160,7 @@ impl SymbolKinds {
         around.sort_by(|a, b| a.total_cmp(b));
         let me = self.power(s);
         let mid = 0.5 * (around[1] + around[2]);
+        #[allow(clippy::neg_cmp_op_on_partial_ord)] // !(a < b): true for NaN, unlike a >= b
         if me < 0.0 || around[0] < 0.0 || !(mid > 0.0) {
             -1.0
         } else {

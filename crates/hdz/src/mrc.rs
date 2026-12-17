@@ -89,6 +89,7 @@ impl Mrc {
         let (p0r, p0i, p1r, p1i) = (&self.g_re[0], &self.g_im[0], &self.g_re[1], &self.g_im[1]);
         let s2 = &self.sum2;
         let (y0r, y0i, y1r, y1i) = (&mut self.y0r, &mut self.y0i, &mut self.y1r, &mut self.y1i);
+        #[allow(clippy::needless_range_loop)] // several arrays in step, as the C++ has it
         for half in 0..2 {
             let mut c = 0f32;
             let (a, b) = if half == 1 { (mid, nb) } else { (0, mid) };
@@ -103,6 +104,7 @@ impl Mrc {
             agree[half] = if c < 0.0 { -1.0 } else { 1.0 };
         }
         let mut pw = 0f32;
+        #[allow(clippy::needless_range_loop)] // several arrays in step, as the C++ has it
         for half in 0..2 {
             let sg = agree[half];
             let (a, b) = if half == 1 { (mid, nb) } else { (0, mid) };

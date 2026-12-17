@@ -360,6 +360,7 @@ impl FrontEndSync {
         for s in 0..SEARCH_SYMS as u64 {
             self.fft_symbol((a + best_i as u64 + s * T as u64) as f64);
             for x in 0..self.ants {
+                #[allow(clippy::needless_range_loop)] // several arrays in step, as the C++ has it
                 for n in 0..N {
                     p[n] += (self.tr[x][n] * self.tr[x][n] + self.ti[x][n] * self.ti[x][n]) as f64;
                 }
@@ -387,6 +388,7 @@ impl FrontEndSync {
             }
         }
         self.pow_bins = p;
+        #[allow(clippy::neg_cmp_op_on_partial_ord)] // !(a < b): true for NaN, unlike a >= b
         if !(hole < 0.25 * occ) {
             // no empty centre where the mask puts it: wrong offset, or not HDZero
             self.acq_from += (ACQ_SYMS / 2) as u64 * T as u64;
@@ -761,10 +763,13 @@ impl FrontEndSync {
         if ask {
             for b in 0..4 {
                 let mut pw = [0f32; QUARTER];
+                #[allow(clippy::needless_range_loop)] // several arrays in step, as the C++ has it
                 for n in 0..QUARTER {
                     pw[n] = inp.band[l.c.comb[b + 4 * n] - B0].norm();
                 }
                 if self.ants == 2 {
+                    #[allow(clippy::needless_range_loop)]
+                    // several arrays in step, as the C++ has it
                     for n in 0..QUARTER {
                         pw[n] += inp.band_b[l.c.comb[b + 4 * n] - B0].norm();
                     }

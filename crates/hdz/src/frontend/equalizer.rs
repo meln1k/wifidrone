@@ -3,10 +3,9 @@ use super::layout::{lay, PIECE};
 use super::{EqBatch, EqIn, EqKind, FrameFn, Profile, Shared, ACQ_SYMS};
 use crate::band::Band;
 use crate::carriers::{
-    bin, decision_bits, B0, COMB_STEP, EDGE, END, LINK, MID, N_BAND as NB, N_COMB as NC, N_GAINS,
-    N_PILOTS,
+    bin, decision_bits, B0, COMB_STEP, EDGE, END, LINK, MID, N_BAND as NB, N_COMB as NC, N_PILOTS,
 };
-use crate::channel::channel_gain;
+use crate::channel::{channel_gain, Gain};
 use crate::complex::Cf;
 use crate::datalink::{DataLink, Osd};
 use crate::doubt::{add_doubts, CarrierNoise};
@@ -48,28 +47,6 @@ struct Equalized {
     shares: Shares,
     /// The inner points' bound after the scale by the symbol's own power (own_share).
     t_own: f32,
-}
-
-/// One antenna's channel as channel_gain leaves it, kept between the symbols that share it.
-struct Gain {
-    amp: [f32; NC + 1],
-    ur: [f32; NC],
-    ui: [f32; NC],
-    g_re: [f32; N_GAINS],
-    g_im: [f32; N_GAINS],
-    a2: [f32; N_GAINS],
-}
-impl Default for Gain {
-    fn default() -> Self {
-        Gain {
-            amp: [0.0; NC + 1],
-            ur: [0.0; NC],
-            ui: [0.0; NC],
-            g_re: [0.0; N_GAINS],
-            g_im: [0.0; N_GAINS],
-            a2: [0.0; N_GAINS],
-        }
-    }
 }
 
 /// The front end's equalizer side: the frames' picture streams from the symbols (`equalize`), and the data link.
@@ -244,8 +221,7 @@ impl Equalizer {
         }; // its band was lost on the way
         let then = get(loc);
         let t0 = timed.then(Instant::now);
-        let sec = (inp.ants == 2).then_some((&then.band_b, &inp.h2r_b, &inp.h2i_b, inp.noise));
-        let e = self.equalize_symbol(s, &then.band, &inp.h2r, &inp.h2i, &inp.cnt, sec, inp.dc);
+        let e = self.equalize_symbol(s, then, inp);
         self.count_unread(s, &e.shares);
         let rows = self.frame_symbol(s, inp.ph as usize, &e);
         if let Some(t0) = t0 {
@@ -263,17 +239,10 @@ impl Equalizer {
         }
     }
 
-    #[allow(clippy::type_complexity)]
-    fn equalize_symbol(
-        &mut self,
-        s: u64,
-        band: &[Cf; NB],
-        h2r: &[f32; NC],
-        h2i: &[f32; NC],
-        cnt: &[f32; NC],
-        sec: Option<(&[Cf; NB], &[f32; NC], &[f32; NC], [f32; 2])>,
-        dc: f32,
-    ) -> Equalized {
+    /// Symbol s, its band from `then` (the EqIn it came in), by the channel window's sums `now` brings.
+    fn equalize_symbol(&mut self, s: u64, then: &EqIn, now: &EqIn) -> Equalized {
+        let (band, h2r, h2i, cnt, dc) = (&then.band, &now.h2r, &now.h2i, &now.cnt, now.dc);
+        let sec = (now.ants == 2).then_some((&then.band_b, &now.h2r_b, &now.h2i_b, now.noise));
         let l = lay();
         // the channel's gains once per pilot cycle: the window's sums gain and lose one pilot in 8 per comb carrier
         // over a cycle, and working them out was over half the equalizer's time
@@ -287,19 +256,7 @@ impl Equalizer {
             None => {
                 let g = &mut self.gain[0];
                 if fresh {
-                    channel_gain(
-                        h2r,
-                        h2i,
-                        cnt,
-                        dc,
-                        self.band,
-                        &mut g.amp,
-                        &mut g.ur,
-                        &mut g.ui,
-                        &mut g.g_re,
-                        &mut g.g_im,
-                        None,
-                    );
+                    channel_gain(h2r, h2i, cnt, dc, self.band, g, false);
                 }
                 let o = &mut self.eq[B0..B0 + NB];
                 let (gr, gi) = (&g.g_re[..NB], &g.g_im[..NB]);
@@ -320,32 +277,8 @@ impl Equalizer {
                 // two antennas: combined carrier by carrier, each weighted by its signal over its noise there
                 let [g0, g1] = &mut *self.gain;
                 if fresh {
-                    channel_gain(
-                        h2r,
-                        h2i,
-                        cnt,
-                        dc,
-                        self.band,
-                        &mut g0.amp,
-                        &mut g0.ur,
-                        &mut g0.ui,
-                        &mut g0.g_re,
-                        &mut g0.g_im,
-                        Some(&mut g0.a2),
-                    );
-                    channel_gain(
-                        h2r_b,
-                        h2i_b,
-                        cnt,
-                        dc,
-                        self.band,
-                        &mut g1.amp,
-                        &mut g1.ur,
-                        &mut g1.ui,
-                        &mut g1.g_re,
-                        &mut g1.g_im,
-                        Some(&mut g1.a2),
-                    );
+                    channel_gain(h2r, h2i, cnt, dc, self.band, g0, true);
+                    channel_gain(h2r_b, h2i_b, cnt, dc, self.band, g1, true);
                     self.mrc.weigh(
                         [&g0.g_re, &g1.g_re],
                         [&g0.g_im, &g1.g_im],
@@ -406,6 +339,7 @@ impl Equalizer {
         let mut sc = [0f32; 2];
         for (half, scv) in sc.iter_mut().enumerate() {
             let mut vote = 0;
+            #[allow(clippy::needless_range_loop)] // several arrays in step, as the C++ has it
             for i in half * N_PILOTS / 2..(half + 1) * N_PILOTS / 2 {
                 vote += PILOT_SIGNS[i] as i32 * if self.eq[l.c.pil[i]].re > 0.0 { 1 } else { -1 };
             }

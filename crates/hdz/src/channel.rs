@@ -80,23 +80,49 @@ fn unwrap(ur: &mut [f32], ui: &mut [f32], t: Turn) {
     }
 }
 
+/// One antenna's channel as channel_gain leaves it, kept between the symbols that share it: per comb carrier the
+/// amplitude (one more, the last repeated) and the rotation (ur, ui); per gain (N_GAINS) g = exp(-i rot) / amplitude,
+/// and a2, the amplitude squared (worked out only when asked for).
+pub struct Gain {
+    pub amp: [f32; N_COMB + 1],
+    pub ur: [f32; N_COMB],
+    pub ui: [f32; N_COMB],
+    pub g_re: [f32; N_GAINS],
+    pub g_im: [f32; N_GAINS],
+    pub a2: [f32; N_GAINS],
+}
+impl Default for Gain {
+    fn default() -> Self {
+        Gain {
+            amp: [0.0; N_COMB + 1],
+            ur: [0.0; N_COMB],
+            ui: [0.0; N_COMB],
+            g_re: [0.0; N_GAINS],
+            g_im: [0.0; N_GAINS],
+            a2: [0.0; N_GAINS],
+        }
+    }
+}
+
 /// From the scattered pilots' sums over the channel window (per comb carrier: h2, the pilots squared, summed, and cnt,
-/// how many), in `band`, the samples' 0 Hz at carrier dc. Per comb carrier: amp (one more, the last repeated) and
-/// the rotation (ur, ui); per gain (N_GAINS): g = exp(-i rot) / amplitude, and with a2 the amplitude squared.
-#[allow(clippy::too_many_arguments)]
+/// how many), in `band`, the samples' 0 Hz at carrier dc: the antenna's `Gain`, with its a2 when `with_a2`.
 pub fn channel_gain(
     h2r: &[f32],
     h2i: &[f32],
     cnt: &[f32],
     dc: f32,
     band: Band,
-    amp: &mut [f32; N_COMB + 1],
-    ur: &mut [f32; N_COMB],
-    ui: &mut [f32; N_COMB],
-    g_re: &mut [f32; N_GAINS],
-    g_im: &mut [f32; N_GAINS],
-    a2: Option<&mut [f32; N_GAINS]>,
+    g: &mut Gain,
+    with_a2: bool,
 ) {
+    let Gain {
+        amp,
+        ur,
+        ui,
+        g_re,
+        g_im,
+        a2,
+    } = g;
     // amplitude sqrt |h2| and rotation exp(i a / 2), a = arg h2 unwrapped over the carriers, without atan2: of the two
     // square roots of h2 / |h2|, the one nearer the last
     let (h2r, h2i, cnt) = (&h2r[..N_COMB], &h2i[..N_COMB], &cnt[..N_COMB]);
@@ -154,7 +180,7 @@ pub fn channel_gain(
             pr = t;
         }
     }
-    if let Some(a2) = a2 {
+    if with_a2 {
         for n in 0..N_COMB {
             let da = (amp[n + 1] - amp[n]) / 8.0;
             for i in 0..8 {

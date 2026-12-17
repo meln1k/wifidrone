@@ -3,6 +3,7 @@
 //! straight slices so that they vectorise. Every value is worked out by the same expression as fpvDROID's fft.cpp,
 //! so the numbers are the C++ decoder's.
 
+#[cfg(feature = "tx")]
 use crate::complex::Cf;
 use std::sync::OnceLock;
 
@@ -162,6 +163,7 @@ pub fn fft1024(re: &mut [f32], im: &mut [f32], tr: &mut [f32], ti: &mut [f32]) {
 }
 
 /// The same on one array, in place.
+#[cfg(feature = "tx")] // the transmitter's alone
 pub fn fft1024_complex(x: &mut [Cf]) {
     let mut re = [0f32; N];
     let mut im = [0f32; N];

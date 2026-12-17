@@ -10,31 +10,23 @@
 //! the equalizer on a thread each, joined by `EqBatch`es, and `blocks::decode_rows` with a `blocks::Hide` on the decode
 //! threads.
 
-// Ported loop for loop from the C++: index loops over several arrays at once read as the C++ does; the DSP kernels
-// take their buffers as arguments, as there; and `!(a < b)` is kept where it differs from `a >= b` for NaN.
-#![allow(
-    clippy::needless_range_loop,
-    clippy::too_many_arguments,
-    clippy::neg_cmp_op_on_partial_ord
-)]
-
 pub mod band;
 pub mod blocks;
-pub mod carriers;
-pub mod channel;
+mod carriers;
+mod channel;
 pub mod complex;
 pub mod datalink;
 pub mod doubt;
 mod f4;
-pub mod fft;
+mod fft;
 pub mod frontend;
 pub mod hdz;
 pub mod mode;
-pub mod mrc;
+mod mrc;
 pub mod resample;
 pub mod select;
-pub mod symbol_kind;
-pub mod tables;
+mod symbol_kind;
+mod tables;
 #[cfg(feature = "tx")]
 pub mod tx;
 
