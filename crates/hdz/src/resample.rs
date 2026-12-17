@@ -112,6 +112,9 @@ fn mix(
     *sq += sb;
 }
 
+/// The adapter's sample rate: the decoder's input.
+pub const FS: f64 = 40e6;
+
 impl Resampler {
     /// offset_hz: where the carrier sits in the input; the output has it at 0 Hz, at the band's rate.
     ///
@@ -121,7 +124,7 @@ impl Resampler {
     pub fn new(offset_hz: f64, band: Band) -> Self {
         let up = msps(band);
         let len = up as usize * TAPS;
-        let fs = 40e6 * up as f64;
+        let fs = FS * up as f64;
         let fc = (if band == Band::Narrow { 8.12e6 } else { 12.9e6 }) / fs;
         let beta = 4.0;
         let mid = (len - 1) as f64 / 2.0;
@@ -156,7 +159,7 @@ impl Resampler {
             mix_i: vec![0.0; BLOCK + TAPS - 1],
             fill: TAPS - 1,
             t: up as i64 * (TAPS as i64 - 1),
-            cycles_per_sample: -offset_hz / 40e6,
+            cycles_per_sample: -offset_hz / FS,
             n: 0,
             sum_i: 0,
             sum_q: 0,

@@ -9,7 +9,8 @@ use hdz::blocks::{
 };
 use hdz::doubt::{LEVEL_DOUBT, LEVEL_DOUBT_CARRIER, SIGN_DOUBT, SIGN_DOUBT_CARRIER};
 use hdz::mode::{K540P90CROP, K720P60, MODES};
-use hdz::tx::{encode, test_card, vtx_byte, Options, Picture, Transmitter, FS};
+use hdz::tx::{encode, test_card, vtx_byte, Options, Picture, Transmitter};
+use hdz::FS;
 use hdz::{Decoder, DecoderOptions, Mode};
 
 fn picture(p: &Picture, m: &Mode) -> Vec<u8> {

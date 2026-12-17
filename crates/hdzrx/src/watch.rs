@@ -27,7 +27,7 @@ use crate::gain::{HdzLevel, Looked, Read};
 use crate::queue::{Empty, Full, Pool, Queue};
 use crate::Antennas;
 
-const FS: f64 = 40e6;
+use hdz::FS;
 /// scattered-pilot cycles the front end's channel estimate averages
 pub const AVG_CYCLES: i32 = 8;
 /// picture rows (8 lines each) of a strip, ~2 ms of picture

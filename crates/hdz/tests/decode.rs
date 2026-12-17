@@ -5,7 +5,8 @@ mod common;
 use common::{decode, show, Ants, Noise, Sent, BANK};
 use hdz::blocks::decode_frame;
 use hdz::mode::{K1080P30, K540P60, K540P90, K540P90CROP, K720P60, K960X720P60, MODES};
-use hdz::tx::{self, encode, test_card, vtx_byte, Options, Picture, Transmitter, FS};
+use hdz::tx::{encode, test_card, vtx_byte, Options, Picture, Transmitter};
+use hdz::FS;
 use hdz::{
     band_shown, msps, other, prefix_score, AntennaPrep, Band, BandProbe, Cf, FrontEnd, Mode,
     Resampler,
@@ -408,7 +409,7 @@ fn a_vtx_that_changes_mode() {
         let mut sent = Sent::default();
         let (mut frames, mut wrong, mut worst, mut first) = (0, 0, 1f64, true);
         let mut done = 0;
-        while done < (seconds * tx::FS) as usize {
+        while done < (seconds * FS) as usize {
             tx.next(&mut a, None, BANK);
             let mut got = Vec::new();
             fe.push(
@@ -640,7 +641,7 @@ fn the_band_told() {
     Noise::new(7).fill(&mut a, 40.0);
     assert_eq!(band_shown(PAIRS, |i| at(&a, i)), None);
     for i in 0..PAIRS {
-        let ph = 2.0 * std::f64::consts::PI * 2e6 / 40e6 * i as f64;
+        let ph = 2.0 * std::f64::consts::PI * 2e6 / FS * i as f64;
         a[2 * i] = (a[2 * i] as f64 + 3000.0 * ph.cos()) as i16;
         a[2 * i + 1] = (a[2 * i + 1] as f64 + 3000.0 * ph.sin()) as i16;
     }

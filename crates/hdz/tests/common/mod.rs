@@ -3,7 +3,8 @@
 #![allow(dead_code)]
 
 use hdz::doubt::CELL_BITS;
-use hdz::tx::{Options, Transmitter, FS};
+use hdz::tx::{Options, Transmitter};
+use hdz::FS;
 use hdz::{AntennaPrep, AntennaSelect, FrontEnd, Mode, Osd, Status};
 
 /// What a transmitter has sent: each frame's cells, made as the decoder gets that far.

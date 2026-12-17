@@ -20,7 +20,7 @@ use crate::recording::{self, Cs16Reader, Recorder};
 use crate::watch::{self, FrameSink, Samples, Watch, AVG_CYCLES};
 use crate::{channels, Antennas, Picture};
 
-const FS: f64 = 40e6;
+use hdz::FS;
 
 /// Where pictures and status go, and the stop flag every mode watches (Ctrl-C and the window's closing set it).
 pub struct Out {

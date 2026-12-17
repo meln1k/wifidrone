@@ -47,5 +47,5 @@ pub use hdz::{Decoder, DecoderOptions};
 pub use mode::{
     picture_aspect, told_mode, undecoded_mode, Aspect, Mode, StatusMode, VtxMode, MODES,
 };
-pub use resample::{AntennaPrep, Resampler};
+pub use resample::{AntennaPrep, Resampler, FS};
 pub use select::AntennaSelect;

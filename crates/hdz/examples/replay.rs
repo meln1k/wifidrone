@@ -8,7 +8,7 @@
 //! stage. --snr adds white noise (its own generator: the noise is not the C++ tool's).
 use hdz::{
     band_shown, AntennaPrep, AntennaSelect, Band, BandProbe, Cf, Decoder, DecoderOptions, Mode,
-    Status,
+    Status, FS,
 };
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -49,7 +49,7 @@ fn print_status(s: &Status, speed: f64, to: &mut dyn Write) {
 fn open_at(name: &str, start: f64) -> File {
     let mut f = File::open(name).unwrap_or_else(|_| die(&format!("cannot open {name}")));
     if start > 0.0 {
-        f.seek(SeekFrom::Start((start * 40e6) as u64 * 4)).unwrap();
+        f.seek(SeekFrom::Start((start * FS) as u64 * 4)).unwrap();
     }
     f
 }
@@ -111,7 +111,7 @@ impl Noise {
             }
             let nf = n as f64;
             p = p / nf - (mi / nf).powi(2) - (mq / nf).powi(2);
-            self.sd = (p / 10f64.powf(snr / 10.0) * 40e6 / 23e6 / 2.0).sqrt() as f32;
+            self.sd = (p / 10f64.powf(snr / 10.0) * FS / 23e6 / 2.0).sqrt() as f32;
         }
         for v in x.iter_mut() {
             let g = (-2.0 * self.uniform().ln()).sqrt()
@@ -152,7 +152,7 @@ fn replay(a: &Args) {
     let mut last: Vec<u8> = vec![];
     let mut last_mode: Option<&'static Mode> = None;
     let (mut pairs, mut last_at, mut repeats) = (0u64, 0u64, 0u64);
-    let mut left = (a.seconds * 40e6).min(1e18) as u64;
+    let mut left = (a.seconds * FS).min(1e18) as u64;
     let mut wall = 0f64;
     let mut noise = [
         Noise {
@@ -180,7 +180,7 @@ fn replay(a: &Args) {
             if got_b < got {
                 eprintln!(
                     "replay: the B recording is shorter: stopped after {:.3} s",
-                    (pairs + got_b as u64) as f64 / 40e6
+                    (pairs + got_b as u64) as f64 / FS
                 );
                 left = got_b as u64;
                 got = got_b;
@@ -222,7 +222,7 @@ fn replay(a: &Args) {
         pairs += got as u64;
         // frame periods since the last real frame, less one for the frame that would have come next
         while let Some(m) = last_mode {
-            if ((pairs - last_at) as f64 * m.fps()) < (repeats + 2) as f64 * 40e6 {
+            if ((pairs - last_at) as f64 * m.fps()) < (repeats + 2) as f64 * FS {
                 break;
             }
             out.write_all(&last)
@@ -241,7 +241,7 @@ fn replay(a: &Args) {
     print_status(
         &st,
         if wall > 0.0 {
-            pairs as f64 / 40e6 / wall
+            pairs as f64 / FS / wall
         } else {
             0.0
         },
@@ -296,7 +296,7 @@ fn replay(a: &Args) {
 fn bench(a: &Args) {
     let load = |name: &str| {
         let mut f = open_at(name, a.start);
-        let most = (a.seconds * 40e6).min(1e18) as usize;
+        let most = (a.seconds * FS).min(1e18) as usize;
         let mut iq = vec![];
         let mut buf = vec![0i16; 2 * 65536];
         loop {
@@ -345,7 +345,7 @@ fn bench(a: &Args) {
             st = dec.status();
         }
     }
-    print_status(&st, pairs as f64 / 40e6 / best, &mut std::io::stdout());
+    print_status(&st, pairs as f64 / FS / best, &mut std::io::stdout());
     let parts = [
         prof.resample,
         prof.sync_fft,
