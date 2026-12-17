@@ -2,10 +2,9 @@
 //! the C++ case does. `cargo test -p hdz --release -- --nocapture` shows each run's numbers.
 mod common;
 
-use common::{decode, show, Ants, Noise, Sent, BANK};
-use hdz::blocks::decode_frame;
+use common::{decode, show, through_blocks, Ants, Noise, Sent, BANK};
 use hdz::mode::{K1080P30, K540P60, K540P90, K540P90CROP, K720P60, K960X720P60, MODES};
-use hdz::tx::{encode, test_card, vtx_byte, Options, Picture, Transmitter};
+use hdz::tx::{test_card, vtx_byte, Options, Picture, Transmitter};
 use hdz::{
     band_shown, msps, other, prefix_score, AntennaPrep, Band, BandProbe, Cf, FrontEnd, Mode,
     Resampler,
@@ -42,12 +41,8 @@ fn the_picture() {
         card.y[1][1] = 16.0;
         card.cb[1][0] = -110.0;
         card.cr[1][0] = -110.0; // R, B under 0
-        let mut cells = Vec::new();
-        encode(&card, m, &mut cells);
-        assert_eq!(cells.len(), m.stream());
         let (w, h) = (m.w, m.h);
-        let mut rgbx = vec![0u8; w * h * 4];
-        decode_frame(m, &cells, &mut rgbx, None, None);
+        let rgbx = through_blocks(&card, m);
         let mut worst = 0f32;
         for y in (4..h).step_by(8) {
             for x in (4..w).step_by(8) {

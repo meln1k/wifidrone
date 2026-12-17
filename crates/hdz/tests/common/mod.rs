@@ -2,8 +2,9 @@
 //! against, and a run of the transmitter through the front end as the radio runs it.
 #![allow(dead_code)]
 
+use hdz::blocks::decode_frame;
 use hdz::doubt::CELL_BITS;
-use hdz::tx::{Options, Transmitter};
+use hdz::tx::{encode, Options, Picture, Transmitter};
 use hdz::{AntennaPrep, AntennaSelect, FrontEnd, Mode, Osd, Status};
 use hdz::{Antennas, FS};
 
@@ -182,4 +183,14 @@ impl Noise {
             *v = (self.normal(sd).round() as i16) * 16;
         }
     }
+}
+
+/// The picture through the block coder and decoder: its stream's cells, then their mode.w x mode.h x 4 bytes.
+pub fn through_blocks(p: &Picture, m: &Mode) -> Vec<u8> {
+    let mut cells = Vec::new();
+    encode(p, m, &mut cells);
+    assert_eq!(cells.len(), m.stream(), "{}", m.name);
+    let mut rgbx = vec![0u8; m.w * m.h * 4];
+    decode_frame(m, &cells, &mut rgbx, None, None);
+    rgbx
 }
