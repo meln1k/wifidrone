@@ -14,7 +14,7 @@
       url = "github:snokvist/devourer/80f0284f5916e0945c3d0e4dbea77c25d699ab0f";
       flake = false;
     };
-    # fpvDROID itself, for the C++ reference tools (hdz_replay, kp_gen) the Rust decoder is checked against
+    # fpvDROID itself, for the C++ reference tools (hdz_replay, kp_replay, kp_gen) the Rust decoders are checked against
     fpvdroid = {
       url = "github:Auburn/fpvDROID/ed3cde4f9d1195d3a4328e04124bd9a61e510dc2";
       flake = false;

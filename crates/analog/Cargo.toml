@@ -1,0 +1,9 @@
+[package]
+name = "analog"
+description = "Analog FPV video decoder: FM composite (NTSC, PAL) IQ in, RGBX frames out (Rust port of fpvDROID's native/dsp)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]

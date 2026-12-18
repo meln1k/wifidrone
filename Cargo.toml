@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/hdz", "crates/wsdr", "crates/hdzrx"]
+members = ["crates/hdz", "crates/analog", "crates/wsdr", "crates/hdzrx"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,6 +16,9 @@ debug = 1
 
 # The decoder is far too slow unoptimized for tests on real-length signals.
 [profile.dev.package.hdz]
+opt-level = 3
+
+[profile.dev.package.analog]
 opt-level = 3
 
 [profile.test]
