@@ -211,17 +211,16 @@ impl CalmCells {
             }
             None => (&pu[g0..], &pv[g0..]),
         };
-        for x in x0..x1 {
-            let y = s.luma(s.at(x));
+        for (x, px) in row.iter_mut().enumerate().take(x1).skip(x0) {
             let g = min(x / CALM_STEP, g1) - g0;
-            row[x] = yuv_px(y, du[g], dv[g]);
+            *px = yuv_px(s.luma(s.at(x)), du[g], dv[g]);
         }
     }
 }
 
 fn draw_grey(row: &mut [u32], s: &Span) {
-    for x in s.x0..s.x1 {
-        row[x] = grey_px(s.luma(s.at(x)));
+    for (x, px) in row.iter_mut().enumerate().take(s.x1).skip(s.x0) {
+        *px = grey_px(s.luma(s.at(x)));
     }
 }
 

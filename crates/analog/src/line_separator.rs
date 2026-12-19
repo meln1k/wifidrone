@@ -412,8 +412,8 @@ impl Drawing {
     /// A line without colour: through 3 MHz, grey.
     fn grey(&mut self, g: &Grid, row: &mut [u32], l: &Line, w: usize) {
         fir(&l.s, PAD, &mut self.y[PAD..], &g.h3, g.n);
-        for x in 0..w {
-            row[x] = grey_px(self.y[PAD + PRE + x]);
+        for (px, &y) in row[..w].iter_mut().zip(&self.y[PAD + PRE..]) {
+            *px = grey_px(y);
         }
     }
 

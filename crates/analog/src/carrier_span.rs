@@ -233,15 +233,12 @@ impl CarrierSpan {
                 let at = (NOISE_SHARE * (to - from) as f64) as usize;
                 max(nth(&mut s[..to - from], at), 1e-30)
             };
-            for i in 0..m {
+            for (i, ei) in e[..m].iter_mut().enumerate() {
+                // the median of the bins within two of it
+                let near = &p[i.saturating_sub(2)..=min(m - 1, i + 2)];
                 let mut w = [0f32; 5];
-                let mut c = 0;
-                let lo = i.saturating_sub(2);
-                for k in lo..=min(m - 1, i + 2) {
-                    w[c] = p[k];
-                    c += 1;
-                }
-                e[i] = nth(&mut w[..c], c / 2);
+                w[..near.len()].copy_from_slice(near);
+                *ei = nth(&mut w[..near.len()], near.len() / 2);
             }
             let mut b = 0;
             for i in 1..m {
