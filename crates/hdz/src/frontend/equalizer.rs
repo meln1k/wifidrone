@@ -6,13 +6,13 @@ use crate::carriers::{
     bin, decision_bits, B0, COMB_STEP, EDGE, END, LINK, MID, N_BAND as NB, N_COMB as NC, N_PILOTS,
 };
 use crate::channel::{channel_gain, Gain};
-use crate::complex::Cf;
 use crate::datalink::{DataLink, Osd};
 use crate::doubt::{add_doubts, CarrierNoise};
 use crate::mode::undecoded_mode;
 use crate::mrc::Mrc;
 use crate::symbol_kind::{Shares, SymbolKinds};
 use crate::tables::{DATA_CELL, N, PILOT_SIGNS};
+use dsp::Cf;
 use std::collections::VecDeque;
 use std::num::NonZeroUsize;
 use std::sync::atomic::Ordering::Relaxed;
@@ -309,10 +309,8 @@ impl Equalizer {
                 let k0 = g0.amp[DL_N] * g0.amp[DL_N] * w0;
                 let k1 = g1.amp[DL_N] * g1.amp[DL_N] * w1 * agree[0];
                 let inv = 1.0 / (k0.abs() + k1.abs() + 1e-30);
-                let h0 =
-                    Cf::new(g0.ur[DL_N], -g0.ui[DL_N]).scale(k0 * inv / (g0.amp[DL_N] + 1e-30));
-                let h1 =
-                    Cf::new(g1.ur[DL_N], -g1.ui[DL_N]).scale(k1 * inv / (g1.amp[DL_N] + 1e-30));
+                let h0 = Cf::new(g0.ur[DL_N], -g0.ui[DL_N]) * (k0 * inv / (g0.amp[DL_N] + 1e-30));
+                let h1 = Cf::new(g1.ur[DL_N], -g1.ui[DL_N]) * (k1 * inv / (g1.amp[DL_N] + 1e-30));
                 for (i, v) in dl.iter_mut().enumerate() {
                     let at = bin(*LINK.end() - i as i32) as usize - B0;
                     *v = band[at] * h0 + band_b[at] * h1;
@@ -355,8 +353,7 @@ impl Equalizer {
             *scv = ((if vote < 0 { -1.0 } else { 1.0 }) / self.pow_avg.sqrt()) as f32;
         }
         // the data link's cells, carriers -9, -10, -11: by the channel of the comb carrier next to them, -12
-        self.dl
-            .push(&[dl[0].scale(sc[0]), dl[1].scale(sc[0]), dl[2].scale(sc[0])]);
+        self.dl.push(&[dl[0] * sc[0], dl[1] * sc[0], dl[2] * sc[0]]);
         // per symbol: inner-point share, error to the nearest point, and how the cells lie, over the cells every
         // pilot phase carries (no branches, so it vectorises)
         let (mut innerf, mut err, mut axesf) = (0f32, 0f32, 0f32);

@@ -3,8 +3,9 @@
 //! Only the 32-bit float arithmetic is ported: fpvDROID's 16-bit \"half\" path exists for phones with ARMv8.2 FP16.
 
 use crate::band::{msps, Band};
-use crate::complex::{Cd, Cf};
-use crate::f4::F4;
+use crate::complex::Cd;
+use dsp::Cf;
+use dsp::F4;
 
 /// cr[i] + i ci[i] = exp(i (a + b i)) for i < n (n >= 32): two sin / cos, the rest by multiplying, each value from the
 /// one 32 before it (8 chains of 4 side by side: plain loops that vectorise). Re-seed within a few thousand values:

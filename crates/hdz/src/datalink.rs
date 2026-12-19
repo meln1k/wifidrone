@@ -3,8 +3,8 @@
 //! their sync words, the bit permutation and idle XOR, the firmware's packets with their two checksums, and the
 //! goggles' screen. Streaming port of kepyur's spike/osd.py.
 
-use crate::complex::Cf;
 use crate::tables::{DL_IDLE, DL_PERM};
+use dsp::Cf;
 use std::sync::OnceLock;
 
 /// The OSD screen and the VTX's status as the data link has them.

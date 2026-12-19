@@ -7,11 +7,12 @@ use super::{
 };
 use crate::band::{msps, Band};
 use crate::carriers::{bin, carrier, B0, N_BAND as NB, N_COMB as NC, N_PILOTS, QUARTER};
-use crate::complex::{Cd, Cf};
+use crate::complex::Cd;
 use crate::fft::fft1024;
 use crate::mode::MODES;
 use crate::resample::{ramp, Resampler};
 use crate::tables::{CP, N, PILOTS, T};
+use dsp::Cf;
 use std::f64::consts::PI;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
@@ -692,7 +693,7 @@ impl FrontEndSync {
         for x in 0..self.antennas.count() {
             for i in 0..N_PILOTS {
                 let p = self.pref[x][i];
-                self.pref[x][i] = p + (inp.ant[x].band[l.c.pil[i] - B0] - p).scale(1.0 / 64.0);
+                self.pref[x][i] = p + (inp.ant[x].band[l.c.pil[i] - B0] - p) * (1.0 / 64.0);
             }
         }
     }

@@ -3,8 +3,8 @@
 //! is told first, from the samples as they come (40 MS/s IQ): each symbol's cyclic prefix is a copy of its end, N
 //! samples of the band later. (kepyur's band detection, thresholds measured on a Nano 90.)
 
-use crate::complex::Cf;
 use crate::tables::{N, T};
+use dsp::Cf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Band {

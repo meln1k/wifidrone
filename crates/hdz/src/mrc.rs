@@ -6,7 +6,7 @@
 //! and a sum per carrier. The noise is a running mean of 64 symbols, so a cycle's weights are as good as a symbol's.
 
 use crate::carriers::N_GAINS;
-use crate::complex::Cf;
+use dsp::Cf;
 
 const MRC_N: usize = N_GAINS;
 

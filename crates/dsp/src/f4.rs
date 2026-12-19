@@ -1,4 +1,4 @@
-//! Four floats as one value (fpvDROID's vec.h f4), kept in one SSE register on x86-64: written as `[f32; 4]` lanes,
+//! Four floats as one value (fpvDROID's vec.h v4f / f4), kept in one SSE register on x86-64: written as `[f32; 4]` lanes,
 //! LLVM left the resampler's taps scalar (it may not reorder float sums, and its SLP pass gave up), 3x slower than the
 //! C++. Lane-wise arithmetic only, so the sums keep the C++'s order. Elsewhere a plain array.
 
@@ -29,15 +29,15 @@ mod imp {
             o
         }
         #[inline(always)]
-        pub fn add(self, o: F4) -> F4 {
+        pub(crate) fn add(self, o: F4) -> F4 {
             F4(unsafe { _mm_add_ps(self.0, o.0) })
         }
         #[inline(always)]
-        pub fn sub(self, o: F4) -> F4 {
+        pub(crate) fn sub(self, o: F4) -> F4 {
             F4(unsafe { _mm_sub_ps(self.0, o.0) })
         }
         #[inline(always)]
-        pub fn mul(self, o: F4) -> F4 {
+        pub(crate) fn mul(self, o: F4) -> F4 {
             F4(unsafe { _mm_mul_ps(self.0, o.0) })
         }
         #[inline(always)]
@@ -55,6 +55,26 @@ mod imp {
             let mut o = [0i32; 4];
             unsafe { _mm_storeu_si128(o.as_mut_ptr().cast(), v) };
             o
+        }
+        #[inline(always)]
+        pub(crate) fn div(self, o: F4) -> F4 {
+            F4(unsafe { _mm_div_ps(self.0, o.0) })
+        }
+        /// Four rows of four into four columns.
+        #[inline(always)]
+        pub fn transpose(r: [F4; 4]) -> [F4; 4] {
+            unsafe {
+                let t0 = _mm_unpacklo_ps(r[0].0, r[1].0);
+                let t1 = _mm_unpacklo_ps(r[2].0, r[3].0);
+                let t2 = _mm_unpackhi_ps(r[0].0, r[1].0);
+                let t3 = _mm_unpackhi_ps(r[2].0, r[3].0);
+                [
+                    F4(_mm_movelh_ps(t0, t1)),
+                    F4(_mm_movehl_ps(t1, t0)),
+                    F4(_mm_movelh_ps(t2, t3)),
+                    F4(_mm_movehl_ps(t3, t2)),
+                ]
+            }
         }
     }
 }
@@ -87,15 +107,15 @@ mod imp {
             ])
         }
         #[inline(always)]
-        pub fn add(self, o: F4) -> F4 {
+        pub(crate) fn add(self, o: F4) -> F4 {
             self.zip(o, |a, b| a + b)
         }
         #[inline(always)]
-        pub fn sub(self, o: F4) -> F4 {
+        pub(crate) fn sub(self, o: F4) -> F4 {
             self.zip(o, |a, b| a - b)
         }
         #[inline(always)]
-        pub fn mul(self, o: F4) -> F4 {
+        pub(crate) fn mul(self, o: F4) -> F4 {
             self.zip(o, |a, b| a * b)
         }
         #[inline(always)]
@@ -109,6 +129,14 @@ mod imp {
         #[inline(always)]
         pub fn trunc_i32(self) -> [i32; 4] {
             self.0.map(|v| v as i32)
+        }
+        #[inline(always)]
+        pub(crate) fn div(self, o: F4) -> F4 {
+            self.zip(o, |a, b| a / b)
+        }
+        #[inline(always)]
+        pub fn transpose(r: [F4; 4]) -> [F4; 4] {
+            std::array::from_fn(|c| F4(std::array::from_fn(|k| r[k].0[c])))
         }
     }
 }
@@ -126,6 +154,15 @@ impl F4 {
     #[inline(always)]
     pub fn load(s: &[f32]) -> F4 {
         F4::new(s[..4].try_into().unwrap())
+    }
+    #[inline(always)]
+    pub fn store(self, d: &mut [f32]) {
+        d[..4].copy_from_slice(&self.to_array());
+    }
+    /// max(x, -x), each lane (the C++'s vabs)
+    #[inline(always)]
+    pub fn abs4(self) -> F4 {
+        self.max(-self)
     }
     /// (v0 + v1) + (v2 + v3)
     #[inline(always)]
@@ -160,6 +197,20 @@ impl Mul for F4 {
     #[inline(always)]
     fn mul(self, o: F4) -> F4 {
         F4::mul(self, o)
+    }
+}
+impl std::ops::Div for F4 {
+    type Output = F4;
+    #[inline(always)]
+    fn div(self, o: F4) -> F4 {
+        F4::div(self, o)
+    }
+}
+impl std::ops::Neg for F4 {
+    type Output = F4;
+    #[inline(always)]
+    fn neg(self) -> F4 {
+        F4::new(self.to_array().map(|v| -v))
     }
 }
 impl Mul<f32> for F4 {

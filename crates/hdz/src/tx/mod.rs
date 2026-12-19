@@ -21,7 +21,6 @@
 
 use crate::band::msps;
 use crate::carriers::{bin, layout, LINK, N_BAND, N_COMB, N_PILOTS};
-use crate::complex::Cf;
 use crate::fft::fft1024_complex;
 use crate::mode::{
     Mode, K1080P30, K540P60, K540P90, K540P90CROP, K720P60, K960X720P60, MAX_ROWS, MAX_W,
@@ -29,6 +28,7 @@ use crate::mode::{
 };
 use crate::resample::FS;
 use crate::tables::{CP, DL_IDLE, DL_PERM, N, PILOT_SIGNS, T};
+use dsp::Cf;
 use std::collections::VecDeque;
 use std::f64::consts::PI;
 
@@ -295,13 +295,13 @@ impl Transmitter {
             let osc = Cf::new(self.osc.0 as f32, self.osc.1 as f32);
             put(
                 &mut self.rng,
-                (self.clean[0] * osc).scale(ga),
+                self.clean[0] * osc * ga,
                 &mut self.dc_a,
                 self.o.leak_a,
                 &mut a[2 * i..2 * i + 2],
             );
             if let Some(b) = b.as_deref_mut() {
-                let s = (self.clean[self.o.b_lead] * osc * turn_b).scale(gb);
+                let s = self.clean[self.o.b_lead] * osc * turn_b * gb;
                 put(
                     &mut self.rng,
                     s,
@@ -452,7 +452,7 @@ impl Transmitter {
         // one scale for every symbol: the mean power of a symbol's points (1, the scattered pilots 16/9) in use
         let g = (self.o.level / (used as f64 + 28.0 * (16.0 / 9.0 - 1.0)).sqrt()) as f32;
         self.inp
-            .extend((0..T).map(|i| x[(i + N - CP) % N].conj().scale(g)));
+            .extend((0..T).map(|i| x[(i + N - CP) % N].conj() * g));
         self.sym += 1;
         self.fsym += 1;
         if self.fsym == frame_length(m, self.frame) {

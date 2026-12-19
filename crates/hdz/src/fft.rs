@@ -4,7 +4,7 @@
 //! so the numbers are the C++ decoder's.
 
 #[cfg(feature = "tx")]
-use crate::complex::Cf;
+use dsp::Cf;
 use std::sync::OnceLock;
 
 const N: usize = 1024;

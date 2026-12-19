@@ -3,8 +3,9 @@
 //! colour to decode. PAL: the burst's +-45 degree swing gives each line's V switch. A noisy NTSC signal's bursts are
 //! averaged over many lines instead (Way::Mean), its colour drawn calm and paler.
 
-use crate::cmath::{lround, max, min, remainder, Cf};
+use crate::cmath::{lround, max, min, remainder};
 use crate::sync_noise::NoisyLatch;
+use dsp::Cf;
 use std::f64::consts::PI;
 
 /// A line's burst: its mean against the free-running oscillator, MHz, and the colour path's noise over it.
@@ -212,7 +213,7 @@ impl BurstLock {
             return (self.follow_mean(b, mag, burst.noise, pred, li), false);
         }
         let mut pal_v = false;
-        let mut e = (b * Cf::unit(-pred as f32)).arg() as f64;
+        let mut e = (b * Cf::polar(1.0, -pred as f32)).arg() as f64;
         if self.pal {
             // a normal line's burst lands at -45 degrees, a V-switched line's at +45
             pal_v = e > 0.0;
@@ -233,7 +234,7 @@ impl BurstLock {
     }
 
     fn follow_mean(&mut self, b: Cf, mag: f32, nv: f32, pred: f64, li: i64) -> bool {
-        let d = b * Cf::unit(-pred as f32);
+        let d = b * Cf::polar(1.0, -pred as f32);
         self.zn = min(self.zn + 1, LINES);
         let a = 1.0 / self.zn as f32;
         self.z += (d - self.z) * a;
@@ -243,7 +244,7 @@ impl BurstLock {
         let step = STEP * ez;
         self.dphi += DRIFT * ez / max(1, li - self.last_line) as f64;
         self.phase = remainder(pred + step, 2.0 * PI);
-        self.z *= Cf::unit(-step as f32);
+        self.z *= Cf::polar(1.0, -step as f32);
         self.note(li, mag, d.arg().abs());
         if self.zn < MIN {
             return self.on;

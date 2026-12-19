@@ -8,7 +8,7 @@
 use crate::acquire::{acquire_by_fold, score_pulses, FoldLock, UpsideDown, ACQ_S};
 use crate::burst_lock::{Burst, BurstLock, LineColour};
 use crate::channel_filter::{channel_filter, ChannelSteer, Shape, Shared, Sync};
-use crate::cmath::{clamp, min, Cf};
+use crate::cmath::{clamp, min};
 use crate::demod::Demod;
 use crate::field_picture::FieldPicture;
 use crate::field_rhythm::{FieldRhythm, FieldStart, Signal};
@@ -22,6 +22,7 @@ use crate::sync_levels::{LevelPair, LineLevels, SyncLevels};
 use crate::sync_noise::SyncNoise;
 use crate::vert_sync::VertSync;
 use crate::video_std::{VideoStd, NTSC, PAL};
+use dsp::Cf;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use std::sync::Arc;
 

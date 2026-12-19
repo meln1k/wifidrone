@@ -2,7 +2,7 @@
 //! (FourAhead) (fpvDROID biquad.h). The C++'s side-by-side sections (BiquadN) go through each lane's arithmetic as
 //! Biquad::run does, so here they are Biquads one after the other.
 
-use crate::f4::F4;
+use dsp::F4;
 use std::f64::consts::PI;
 
 #[derive(Clone, Copy, Debug)]

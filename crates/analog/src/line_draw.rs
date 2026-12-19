@@ -3,12 +3,13 @@
 //! one at a time, in the same order.
 
 use crate::burst_lock::{Calm, LineColour};
-use crate::cmath::{lround, max, min, Cf};
+use crate::cmath::{lround, max, min};
 use crate::filter_colour::FilterColour;
 use crate::pixels::{grey_px, yuv_px};
 use crate::rings::SampleRings;
 use crate::sync_levels::LevelPair;
 use crate::video_std::VideoStd;
+use dsp::Cf;
 
 const BLACK: u32 = 0xff00_0000;
 
@@ -144,7 +145,7 @@ impl LineDrawer {
         // comes out as -(U + jV)/2 against a burst of +1/2
         let c = &l.colour;
         let k_uv = 0.215 / max(c.size, 1e-6);
-        let rot = Cf::unit(-c.phase as f32);
+        let rot = Cf::polar(1.0, -c.phase as f32);
         let base = l.ls + self.a0;
         let first = |x: usize| (base + self.px_off[x]) as i64;
         let w = self.w;

@@ -17,7 +17,6 @@ mod channel;
 pub mod complex;
 pub mod datalink;
 pub mod doubt;
-mod f4;
 mod fft;
 pub mod frontend;
 pub mod hdz;
@@ -32,8 +31,8 @@ pub mod tx;
 
 pub use band::{band_of, band_shown, msps, other, prefix_score, Band, BandProbe};
 pub use blocks::{decode_frame, decode_rows, Hide, HideState};
-pub use complex::Cf;
 pub use datalink::{DataLink, Osd};
+pub use dsp::Cf;
 pub use frontend::{
     Antennas, EqBatch, Equalizer, FrameFn, FrontEnd, FrontEndSync, Profile, Status,
 };

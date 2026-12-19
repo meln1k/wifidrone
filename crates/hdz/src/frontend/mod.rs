@@ -19,10 +19,10 @@ pub use sync::FrontEndSync;
 
 use crate::band::Band;
 use crate::carriers::{N_BAND as NB, N_COMB as NC};
-use crate::complex::Cf;
 use crate::datalink::Osd;
 use crate::mode::{Mode, VtxMode, MODES};
 use crate::resample::Resampler;
+use dsp::Cf;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};

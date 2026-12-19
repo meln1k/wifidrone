@@ -23,7 +23,6 @@ mod channel_filter;
 pub mod cmath;
 mod deinterlace;
 mod demod;
-mod f4;
 mod field_picture;
 mod field_rhythm;
 mod filter_colour;
@@ -42,8 +41,8 @@ mod vert_sync;
 mod video;
 pub mod video_std;
 
-pub use cmath::Cf;
 pub use demod::Demod;
+pub use dsp::Cf;
 pub use video::{
     as_bytes, Decode, DecoderOpts, DecoderStats, Frame, FrameSink, FrontEnd, LineTimes,
     PictureOpts, PictureSwitch, STRIP_ROWS,

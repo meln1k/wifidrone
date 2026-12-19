@@ -3,7 +3,8 @@
 //! Stretches of N samples (Hann), one every EVERY, WINDOWS of them summed; from the strongest bin outwards, the last
 //! bin over the noise on that side, then the strongest within PEAK_MHZ back in from it.
 
-use crate::cmath::{max, min, Cf};
+use crate::cmath::{max, min};
+use dsp::Cf;
 use std::f64::consts::PI;
 
 /// The chip's DC filter digs a notch this wide either side of a retune's centre: left out of what is measured there.

@@ -73,6 +73,7 @@ cargo run --release -- replay r1.cs16 --fast
   signals: `cargo run --release -p analog --example analog_replay -- REC.cs16 --offset HZ --frames > out.rgbx`.
   Its tests are fpvDROID's own decoder and weak-signal cases, ported; `-- --nocapture` prints their numbers, which
   are the C++ suite's line for line.
+- `crates/dsp` is what the two decoders share: the complex float and the four-float SSE vector.
 - `crates/wsdr` is the safe bindings to wifi-sdr's `Receiver`, through a small C ABI shim.
 - `crates/hdzrx` is the app: the threaded watch, auto gain, scan, recordings, and the window with the OSD.
 - `patches/` holds fpvDROID's patches to wifi-sdr and devourer. The flake applies them.

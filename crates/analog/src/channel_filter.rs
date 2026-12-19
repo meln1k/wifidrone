@@ -10,8 +10,8 @@
 
 use crate::carrier_span::{CarrierSpan, Span};
 use crate::cmath::{clamp, max, min};
-use crate::f4::F4;
 use crate::sync_noise::NoisyLatch;
+use dsp::F4;
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;

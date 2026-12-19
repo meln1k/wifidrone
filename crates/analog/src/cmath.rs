@@ -1,8 +1,6 @@
 //! What the C++ decoder takes from its library and Rust's std has otherwise or not at all: C's IEEE remainder and
-//! frexp, std::min / max / clamp with their own way round (which of two is taken where neither is less, and NaN),
-//! and std::complex<float> with libstdc++'s arithmetic. Each to the bit, so that the port's pictures are the C++'s.
-
-use std::ops::{Add, AddAssign, Div, Mul, MulAssign, Neg, Sub};
+//! frexp, and std::min / max / clamp with their own way round (which of two is taken where neither is less, and NaN).
+//! Each to the bit, so that the port's pictures are the C++'s. (std::complex<float> is dsp's Cf.)
 
 mod c {
     extern "C" {
@@ -63,102 +61,4 @@ pub fn clamp<T: PartialOrd>(v: T, lo: T, hi: T) -> T {
 #[inline(always)]
 pub fn lround(x: f64) -> i64 {
     x.round() as i64
-}
-
-/// std::complex<float>, laid out as it (re, im). Products and quotients as libstdc++ makes them: complex times
-/// complex is (ac - bd, ad + bc), times or over a float each part on its own.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-#[repr(C)]
-pub struct Cf {
-    pub re: f32,
-    pub im: f32,
-}
-
-impl Cf {
-    #[inline(always)]
-    pub const fn new(re: f32, im: f32) -> Cf {
-        Cf { re, im }
-    }
-    /// std::norm
-    #[inline(always)]
-    pub fn norm(self) -> f32 {
-        self.re * self.re + self.im * self.im
-    }
-    /// std::abs (cabsf: hypotf)
-    #[inline(always)]
-    pub fn abs(self) -> f32 {
-        self.re.hypot(self.im)
-    }
-    /// std::arg
-    #[inline(always)]
-    pub fn arg(self) -> f32 {
-        self.im.atan2(self.re)
-    }
-    #[inline(always)]
-    pub fn conj(self) -> Cf {
-        Cf::new(self.re, -self.im)
-    }
-    /// std::polar(1.f, theta)
-    #[inline(always)]
-    pub fn unit(theta: f32) -> Cf {
-        Cf::new(theta.cos(), theta.sin())
-    }
-}
-
-impl Add for Cf {
-    type Output = Cf;
-    #[inline(always)]
-    fn add(self, o: Cf) -> Cf {
-        Cf::new(self.re + o.re, self.im + o.im)
-    }
-}
-impl AddAssign for Cf {
-    #[inline(always)]
-    fn add_assign(&mut self, o: Cf) {
-        *self = *self + o;
-    }
-}
-impl Sub for Cf {
-    type Output = Cf;
-    #[inline(always)]
-    fn sub(self, o: Cf) -> Cf {
-        Cf::new(self.re - o.re, self.im - o.im)
-    }
-}
-impl Neg for Cf {
-    type Output = Cf;
-    #[inline(always)]
-    fn neg(self) -> Cf {
-        Cf::new(-self.re, -self.im)
-    }
-}
-impl Mul for Cf {
-    type Output = Cf;
-    #[inline(always)]
-    fn mul(self, o: Cf) -> Cf {
-        Cf::new(
-            self.re * o.re - self.im * o.im,
-            self.re * o.im + self.im * o.re,
-        )
-    }
-}
-impl MulAssign for Cf {
-    #[inline(always)]
-    fn mul_assign(&mut self, o: Cf) {
-        *self = *self * o;
-    }
-}
-impl Mul<f32> for Cf {
-    type Output = Cf;
-    #[inline(always)]
-    fn mul(self, k: f32) -> Cf {
-        Cf::new(self.re * k, self.im * k)
-    }
-}
-impl Div<f32> for Cf {
-    type Output = Cf;
-    #[inline(always)]
-    fn div(self, k: f32) -> Cf {
-        Cf::new(self.re / k, self.im / k)
-    }
 }

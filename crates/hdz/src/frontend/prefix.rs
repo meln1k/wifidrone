@@ -1,7 +1,8 @@
 //! The cyclic prefix: where in the symbol period the samples agree with those a FFT length later (ofdm.cp_start).
 
-use crate::complex::{Cd, Cf};
+use crate::complex::Cd;
 use crate::tables::{CP, T};
+use dsp::Cf;
 
 /// (fr, fi)[i] += x[i] conj(y[i]); returns the sum of |x[i]|^2.
 #[inline(always)]

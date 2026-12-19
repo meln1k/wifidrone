@@ -9,10 +9,10 @@
 
 use crate::biquad::{Biquad, Biquad4, FourAhead};
 use crate::burst_lock::Burst;
-use crate::cmath::Cf;
-use crate::f4::F4;
 use crate::rings::SampleRings;
 use crate::video_std::VideoStd;
+use dsp::Cf;
+use dsp::F4;
 use std::f64::consts::PI;
 
 /// The sync path: its low-pass, and the last two samples it gave (a: the later), for the median.

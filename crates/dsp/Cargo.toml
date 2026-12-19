@@ -1,0 +1,9 @@
+[package]
+name = "dsp"
+description = "What the two decoders share: a complex float laid out as std::complex<float>, and four floats in one SSE register"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]

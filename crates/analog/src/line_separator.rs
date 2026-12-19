@@ -9,13 +9,14 @@
 //! The C++ writes the passes four pixels at a time; each pixel's arithmetic is its own, so here one at a time.
 
 use crate::burst_lock::{Burst, Calm, LineColour};
-use crate::cmath::{lround, max, min, remainder, Cf};
-use crate::f4::F4;
+use crate::cmath::{lround, max, min, remainder};
 use crate::filter_colour::FilterColour;
 use crate::pixels::{grey_px, yuv_px};
 use crate::rings::SampleRings;
 use crate::sync_levels::LevelPair;
 use crate::video_std::VideoStd;
+use dsp::Cf;
+use dsp::F4;
 use std::f64::consts::PI;
 
 /// Where a line is: its field, its row in the field's picture, and which stretch of unbroken stream it is in.

@@ -2,7 +2,7 @@
 //! the notch chain made of it, or with the comb filter the output as it is. The decoder draws each line a line or so
 //! after it arrives, so everything that reads a line reads it from here.
 
-use crate::cmath::Cf;
+use dsp::Cf;
 
 /// cnt floats (no more than the ring holds) into a ring of mask + 1, the first of them at index `at`.
 fn ring_put(ring: &mut [f32], mask: usize, at: u64, src: &[f32]) {

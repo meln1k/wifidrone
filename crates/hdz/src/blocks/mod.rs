@@ -8,10 +8,10 @@
 //! pictures are that build's.
 
 use crate::doubt::{CELL_BITS, LEVEL_DOUBT, LEVEL_DOUBT_CARRIER, SIGN_DOUBT, SIGN_DOUBT_CARRIER};
-use crate::f4::F4;
 use crate::frontend::Profile;
 use crate::mode::{Mode, Unit, MAX_ROWS, MAX_W};
 use crate::tables::{Lw, CDC_STEP, CFIELD, DC_STEP, LUMA_TAB, ZIGZAG};
+use dsp::F4;
 use std::ops::Range;
 use std::sync::OnceLock;
 use std::time::Instant;

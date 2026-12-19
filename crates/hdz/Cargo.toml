@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+dsp = { path = "../dsp" }
 
 [features]
 # The synthetic HDZero transmitter (port of fpvDROID's native/tools/hdz_tx.h), for test signals.

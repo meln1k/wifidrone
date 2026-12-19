@@ -4,8 +4,8 @@
 //! a branch-free polynomial atan2 for the discriminator.
 
 use crate::channel_filter::{ChannelRun, HISTORY};
-use crate::cmath::Cf;
-use crate::f4::F4;
+use dsp::Cf;
+use dsp::F4;
 use std::f64::consts::PI;
 
 const HB: usize = 23;

@@ -8,7 +8,7 @@
 //! only: a block kept on them would be kept again and again.
 
 use crate::carriers::N_BAND as NB;
-use crate::complex::Cf;
+use dsp::Cf;
 
 pub const CELL_BITS: u8 = 0x0f;
 pub const SIGN_DOUBT: u8 = 0x10;
