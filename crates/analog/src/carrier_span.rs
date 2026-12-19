@@ -78,7 +78,9 @@ impl Fft {
 
 /// The Hann window of n points (periodic).
 pub fn hann(n: usize) -> Vec<f32> {
-    (0..n).map(|i| (0.5 - 0.5 * (2.0 * PI * i as f64 / n as f64).cos()) as f32).collect()
+    (0..n)
+        .map(|i| (0.5 - 0.5 * (2.0 * PI * i as f64 / n as f64).cos()) as f32)
+        .collect()
 }
 
 /// Where the carrier goes, MHz of discriminator output (the stream's frame): lo > hi: no carrier stands out.
@@ -210,7 +212,10 @@ impl CarrierSpan {
         for j in 0..N {
             let fm = (j as f64 - (N / 2) as f64) * step;
             let own = fm + self.shift_mhz + centre as f64;
-            if own.abs() <= DC_NOTCH_HZ / 1e6 || own.abs() >= 0.4e-6 * self.fs_in || fm.abs() >= 0.4e-6 * self.fs {
+            if own.abs() <= DC_NOTCH_HZ / 1e6
+                || own.abs() >= 0.4e-6 * self.fs_in
+                || fm.abs() >= 0.4e-6 * self.fs
+            {
                 continue;
             }
             f[m] = (fm + centre as f64) as f32;
@@ -248,7 +253,11 @@ impl CarrierSpan {
             if top as f64 >= FOUND {
                 let over = max(OVER as f32, REL as f32 * top);
                 let end = |d: i64| -> f32 {
-                    let own_noise = if d < 0 { b >= MIN_BINS } else { m - b > MIN_BINS };
+                    let own_noise = if d < 0 {
+                        b >= MIN_BINS
+                    } else {
+                        m - b > MIN_BINS
+                    };
                     let side = max(
                         noise,
                         if own_noise {
@@ -278,7 +287,9 @@ impl CarrierSpan {
                     }
                     let mut peak = last;
                     let mut i = last - d;
-                    while (i - b as i64) * d >= 0 && (f[i as usize] - f[last as usize]).abs() as f64 <= PEAK_MHZ {
+                    while (i - b as i64) * d >= 0
+                        && (f[i as usize] - f[last as usize]).abs() as f64 <= PEAK_MHZ
+                    {
                         if e[i as usize] > e[peak as usize] {
                             peak = i;
                         }
@@ -286,7 +297,10 @@ impl CarrierSpan {
                     }
                     f[peak as usize]
                 };
-                sp = Span { lo: end(-1), hi: end(1) };
+                sp = Span {
+                    lo: end(-1),
+                    hi: end(1),
+                };
             }
         }
         self.span = sp;

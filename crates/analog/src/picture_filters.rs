@@ -8,9 +8,9 @@
 //! is Biquad::run's on the same numbers in the same order, so here each sample goes down the chain in turn.
 
 use crate::biquad::{Biquad, Biquad4, FourAhead};
-use crate::f4::F4;
 use crate::burst_lock::Burst;
 use crate::cmath::Cf;
+use crate::f4::F4;
 use crate::rings::SampleRings;
 use crate::video_std::VideoStd;
 use std::f64::consts::PI;
@@ -101,7 +101,14 @@ impl PictureFilters {
     /// The next d.len() (<= PIECE) samples into the rings (R.w moves on by as many): through the notch chain, or with
     /// raw (the comb filter) as they are. And the sync path's value of each into sync: a 1 MHz low-pass, then the
     /// middle one of the last three. Without rings, raw samples are not put there; R.w moves on all the same.
-    pub fn run(&mut self, r: &mut SampleRings, d: &[f32], sync: &mut [f32], raw: bool, rings: bool) {
+    pub fn run(
+        &mut self,
+        r: &mut SampleRings,
+        d: &[f32],
+        sync: &mut [f32],
+        raw: bool,
+        rings: bool,
+    ) {
         let cnt = d.len();
         let mut lp = [0f32; Self::PIECE + 2];
         lp[0] = self.sync.b;
@@ -190,6 +197,9 @@ impl PictureFilters {
         for i in i0..i1 {
             nv += (r.chroma_at(i) - b).norm();
         }
-        Some(Burst { mean: b, noise: nv / (i1 - i0) as f32 })
+        Some(Burst {
+            mean: b,
+            noise: nv / (i1 - i0) as f32,
+        })
     }
 }

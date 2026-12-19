@@ -30,7 +30,12 @@ impl FilterColour {
 
     /// fs: the sample rate where the channel filter sits
     pub fn new(fs: f64) -> Self {
-        FilterColour { fs, fsc: 0.0, filter: Shape::default(), gain: [1.0; N] }
+        FilterColour {
+            fs,
+            fsc: 0.0,
+            filter: Shape::default(),
+            gain: [1.0; N],
+        }
     }
 
     /// The standard: its subcarrier.
@@ -60,7 +65,11 @@ impl FilterColour {
     #[inline]
     pub fn gain(&self, mhz: f32) -> f32 {
         let x = (mhz - self.filter.centre).abs() * PER_MHZ;
-        self.gain[if x < (N - 1) as f32 { x as usize } else { N - 1 }]
+        self.gain[if x < (N - 1) as f32 {
+            x as usize
+        } else {
+            N - 1
+        }]
     }
 
     fn make(&mut self) {

@@ -17,7 +17,12 @@ pub struct SyncNoise {
 
 impl Default for SyncNoise {
     fn default() -> Self {
-        SyncNoise { var: [0.0; Self::LINES], sorted: [0.0; Self::LINES], n: 0, at: 0 }
+        SyncNoise {
+            var: [0.0; Self::LINES],
+            sorted: [0.0; Self::LINES],
+            n: 0,
+            at: 0,
+        }
     }
 }
 
@@ -38,9 +43,10 @@ impl SyncNoise {
     pub fn line(&mut self, s: &SyncSamples, ls: f64, fs: f64, fsc: f64) -> bool {
         let us = 1e-6 * fs;
         let half = lround(fs / (2.0 * fsc));
-        let (Some(tip), Some(porch)) =
-            (Self::flat(s, ls + 1.5 * us, ls + 4.2 * us, 0), Self::flat(s, ls + 5.6 * us, ls + 8.0 * us, half))
-        else {
+        let (Some(tip), Some(porch)) = (
+            Self::flat(s, ls + 1.5 * us, ls + 4.2 * us, 0),
+            Self::flat(s, ls + 5.6 * us, ls + 8.0 * us, half),
+        ) else {
             return false;
         };
         let v = Self::SCALE * min(tip, porch);
@@ -72,7 +78,11 @@ impl SyncNoise {
             return 0.0;
         }
         let m = min(min(self.n, window), Self::LINES);
-        let mid = if m == self.n { self.sorted[m / 2] } else { self.median_of_last(m) };
+        let mid = if m == self.n {
+            self.sorted[m / 2]
+        } else {
+            self.median_of_last(m)
+        };
         depth / max(mid, 1e-6).sqrt()
     }
 
@@ -96,7 +106,11 @@ impl SyncNoise {
         }
         let (mut sum, mut sq) = (0f32, 0f32);
         for i in i0..i1 {
-            let x = if gap > 0 { 0.5 * (s.at(i) + s.at(i + gap)) } else { s.at(i) };
+            let x = if gap > 0 {
+                0.5 * (s.at(i) + s.at(i + gap))
+            } else {
+                s.at(i)
+            };
             sum += x;
             sq += x * x;
         }
@@ -118,14 +132,24 @@ pub struct NoisyLatch {
 
 impl NoisyLatch {
     pub const fn new(on: f32, off: f32) -> Self {
-        NoisyLatch { on, off, noisy: false, under_on: 0.0, under_off: 0.0 }
+        NoisyLatch {
+            on,
+            off,
+            noisy: false,
+            under_on: 0.0,
+            under_off: 0.0,
+        }
     }
     /// a: this measurement's share of "lately"; a_clean: its share of the "lately" for being clean again.
     pub fn update(&mut self, snr: f32, a: f32, a_clean: f32) -> bool {
         self.under_on += a * ((if snr < self.on { 1.0 } else { 0.0 }) - self.under_on);
         self.under_off += a_clean * ((if snr < self.off { 1.0 } else { 0.0 }) - self.under_off);
         let was = self.noisy;
-        self.noisy = if self.noisy { !(self.under_off < 0.2) } else { self.under_on > 0.5 };
+        self.noisy = if self.noisy {
+            !(self.under_off < 0.2)
+        } else {
+            self.under_on > 0.5
+        };
         if self.noisy && !was {
             self.under_off = max(self.under_off, self.under_on);
         }

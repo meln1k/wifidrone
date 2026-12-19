@@ -84,11 +84,20 @@ impl FieldRhythm {
     }
     fn due_after(&self, f: FieldStart) -> FieldStart {
         let s = self.step[f.kind as usize];
-        FieldStart { kind: s.next, line: f.line + s.len }
+        FieldStart {
+            kind: s.next,
+            line: f.line + s.len,
+        }
     }
 
     /// A vertical sync found by what its half lines are.
-    pub fn seen(&mut self, in_hand: FieldStart, s: FieldStart, field_lines: i64, signal: Signal) -> Option<FieldStart> {
+    pub fn seen(
+        &mut self,
+        in_hand: FieldStart,
+        s: FieldStart,
+        field_lines: i64,
+        signal: Signal,
+    ) -> Option<FieldStart> {
         let held = signal == Signal::Held;
         let faint = signal != Signal::Steady;
         if !self.believed(in_hand.kind) {
@@ -120,10 +129,17 @@ impl FieldRhythm {
         let mut leads = false;
         if self.odd_n > 0 {
             let mut at = self.odd;
-            let fields = if faint { LEAD_FIELDS_FAINT } else { LEAD_FIELDS };
+            let fields = if faint {
+                LEAD_FIELDS_FAINT
+            } else {
+                LEAD_FIELDS
+            };
             let mut i = 0;
             while i < fields && at.line < s.line {
-                at = FieldStart { kind: 1 - at.kind, line: at.line + field_lines + at.kind as i64 };
+                at = FieldStart {
+                    kind: 1 - at.kind,
+                    line: at.line + field_lines + at.kind as i64,
+                };
                 i += 1;
             }
             leads = at == s;
@@ -142,7 +158,12 @@ impl FieldRhythm {
     }
 
     /// A field start has been found by the broad pulses' run: where the field begins (None: passed over).
-    pub fn found(&mut self, in_hand: FieldStart, s: FieldStart, field_lines: i64) -> Option<FieldStart> {
+    pub fn found(
+        &mut self,
+        in_hand: FieldStart,
+        s: FieldStart,
+        field_lines: i64,
+    ) -> Option<FieldStart> {
         if !self.believed(in_hand.kind) {
             self.doubt = false;
             self.learn(in_hand, s, field_lines);
@@ -182,7 +203,11 @@ impl FieldRhythm {
         if !self.plain || leads {
             self.plain = false;
             for k in 0..2 {
-                self.step[k] = Step { len: field_lines + k as i64, next: 1 - k as i32, seen: BELIEVED };
+                self.step[k] = Step {
+                    len: field_lines + k as i64,
+                    next: 1 - k as i32,
+                    seen: BELIEVED,
+                };
             }
         } else if kind >= 0
             && (1..=MAX_FIELDS).contains(&fields)
@@ -190,7 +215,11 @@ impl FieldRhythm {
             && len % fields == 0
             && (len / fields - field_lines).abs() <= 3
         {
-            let now = Step { len: len / fields, next: s.kind, seen: 1 };
+            let now = Step {
+                len: len / fields,
+                next: s.kind,
+                seen: 1,
+            };
             let st = &mut self.step[kind as usize];
             if st.seen > 0 && st.len == now.len && st.next == now.next {
                 st.seen = BELIEVED;

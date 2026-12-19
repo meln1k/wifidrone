@@ -153,7 +153,8 @@ impl LineHold {
     /// A new standard, with its line period T (samples).
     pub fn set_std(&mut self, t: f64) {
         self.long_ok = false;
-        self.wide.shape((t / WIDE_STEP as f64) as usize, self.fs, WIDE_STEP, true);
+        self.wide
+            .shape((t / WIDE_STEP as f64) as usize, self.fs, WIDE_STEP, true);
         self.wide_n = 0;
     }
 
@@ -230,7 +231,12 @@ impl LineHold {
     /// Nothing has shown the grid to be right for as long as the lock had lasted (between HOLD_S and coast_s): lost.
     pub fn lost(&self, t: f64, lines: u64) -> bool {
         let lasted = (lines as f64 - self.unsure as f64) * t;
-        self.unsure as f64 * t > clamp(lasted, HOLD_S * self.fs, max(HOLD_S, self.coast_s) * self.fs)
+        self.unsure as f64 * t
+            > clamp(
+                lasted,
+                HOLD_S * self.fs,
+                max(HOLD_S, self.coast_s) * self.fs,
+            )
     }
     /// A dropout: holding, and the fold has shown nothing of the hsync for COAST_LINES lines.
     pub fn coasting(&self) -> bool {
@@ -260,16 +266,29 @@ impl LineHold {
 
     /// The line goes into the fold, and with a weak signal the fold steers.
     pub fn line(&mut self, s: &SyncSamples, l: &Line) -> Verdict {
-        let mut v = Verdict { next: l.next, t: l.t, levels: None, rephased: false };
+        let mut v = Verdict {
+            next: l.next,
+            t: l.t,
+            levels: None,
+            rephased: false,
+        };
         let found = self.found & 1 != 0;
         if found && !self.weak && self.found64() >= SURE {
             self.sure(l.next, l.idx as u64 + 1);
         }
-        self.unsure = if found && self.own64() >= SURE { 0 } else { min(self.unsure + 1, NEVER) };
+        self.unsure = if found && self.own64() >= SURE {
+            0
+        } else {
+            min(self.unsure + 1, NEVER)
+        };
         if !l.broad {
             self.fold_line(s, l.start, l.sign);
         }
-        self.weak_ago = if self.weak { 0 } else { min(self.weak_ago + 1, NEVER) };
+        self.weak_ago = if self.weak {
+            0
+        } else {
+            min(self.weak_ago + 1, NEVER)
+        };
         if !self.weak {
             if l.lines >= 64 && self.found64() < WEAK {
                 self.go_weak(l, &mut v);
@@ -281,7 +300,10 @@ impl LineHold {
                 let seen = self.look();
                 let us = 1e-6 * self.fs;
                 if let Some(sn) = seen {
-                    if self.found64() >= CLEAN && sn.pos > REF_MIN_US * us && sn.pos < REF_MAX_US * us {
+                    if self.found64() >= CLEAN
+                        && sn.pos > REF_MIN_US * us
+                        && sn.pos < REF_MAX_US * us
+                    {
                         self.ref_n += 1;
                         self.rf += max(0.05, 1.0 / self.ref_n as f64) * (sn.pos - self.rf);
                     }
@@ -308,8 +330,11 @@ impl LineHold {
         }
         self.fold_due = 0;
         let seen = self.look();
-        let look_wide =
-            if seen.is_some() { self.weak_lines % 64 == 0 } else { self.unseen >= 128 && self.unseen % 16 == 0 };
+        let look_wide = if seen.is_some() {
+            self.weak_lines % 64 == 0
+        } else {
+            self.unseen >= 128 && self.unseen % 16 == 0
+        };
         if look_wide {
             let off = self.wide_look(l.t);
             match off {
@@ -346,7 +371,11 @@ impl LineHold {
         if err.abs() < 0.5e-6 * self.fs {
             self.sure(l.next + c, l.idx as u64 + 1);
         }
-        v.t = if self.long_ok { self.t_long } else { l.t + err * (1.0 / 8192.0) };
+        v.t = if self.long_ok {
+            self.t_long
+        } else {
+            l.t + err * (1.0 / 8192.0)
+        };
         self.fold_moved(c);
         v.levels = Some(LevelPair {
             tip: l.levels.tip + 0.5 * (seen.tip - l.levels.tip),
@@ -364,7 +393,8 @@ impl LineHold {
             v.t = self.t_long;
         }
         let at = l.idx as u64 + 1;
-        let mut back = self.long_ok && self.sure_start >= 0.0 && at.wrapping_sub(self.sure_idx) <= 256;
+        let mut back =
+            self.long_ok && self.sure_start >= 0.0 && at.wrapping_sub(self.sure_idx) <= 256;
         if back {
             let seen = self.look();
             back = !seen.is_some_and(|sn| (sn.pos - self.rf).abs() < 3e-6 * self.fs);
@@ -444,11 +474,19 @@ impl LineHold {
         if (pos - self.rf).abs() > Self::TIGHT_US * us && p.depth < 4.0 * noise {
             return None;
         }
-        Some(Seen { pos, tip: p.tip, blank: p.blank })
+        Some(Seen {
+            pos,
+            tip: p.tip,
+            blank: p.blank,
+        })
     }
 
     fn fold_noise(&self) -> f32 {
-        let d = if self.fold_n < FOLD_LINES { max(self.fold_n, 1) } else { 2 * FOLD_LINES };
+        let d = if self.fold_n < FOLD_LINES {
+            max(self.fold_n, 1)
+        } else {
+            2 * FOLD_LINES
+        };
         (self.fold_var / d as f32).sqrt()
     }
 

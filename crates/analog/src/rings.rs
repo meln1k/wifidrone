@@ -40,7 +40,12 @@ impl SampleRings {
     pub const MASK: usize = Self::KSIZE - 1;
 
     pub fn new() -> Self {
-        SampleRings { n: 0, w: 0, luma: vec![0.0; Self::KSIZE], chroma: vec![Cf::default(); Self::KSIZE] }
+        SampleRings {
+            n: 0,
+            w: 0,
+            luma: vec![0.0; Self::KSIZE],
+            chroma: vec![Cf::default(); Self::KSIZE],
+        }
     }
     /// The next samples as they are; w moves on by as many.
     pub fn put_raw(&mut self, d: &[f32]) {
@@ -82,7 +87,9 @@ pub struct SyncRing {
 impl SyncRing {
     pub const KMASK: usize = 8191;
     pub fn new() -> Self {
-        SyncRing { v: vec![0.0; Self::KMASK + 1] }
+        SyncRing {
+            v: vec![0.0; Self::KMASK + 1],
+        }
     }
     /// m (no more than the ring holds), the first being sample `at`
     pub fn put(&mut self, at: u64, m: &[f32]) {

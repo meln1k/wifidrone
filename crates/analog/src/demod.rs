@@ -95,7 +95,11 @@ impl Demod {
         for (i, hi) in h.iter_mut().enumerate() {
             let k = i as i32 - (HB / 2) as i32;
             let w = 0.5 - 0.5 * (2.0 * PI * (i as f64 + 0.5) / HB as f64).cos();
-            *hi = if k == 0 { 0.5 } else { ((PI * k as f64 / 2.0).sin() / (PI * k as f64) * w) as f32 };
+            *hi = if k == 0 {
+                0.5
+            } else {
+                ((PI * k as f64 / 2.0).sin() / (PI * k as f64) * w) as f32
+            };
         }
         let room = TAB / 2 + 2 * HB + 4 * GROUPS;
         let mut d = Demod {
@@ -162,7 +166,11 @@ impl Demod {
 
     /// IQ in, discriminator output (MHz at fs_out) out.
     pub fn demod(&mut self, xs: &[Cf], out: &mut Vec<f32>) {
-        let total = if self.decimate { (xs.len() + 1 - self.phase) / 2 } else { xs.len() };
+        let total = if self.decimate {
+            (xs.len() + 1 - self.phase) / 2
+        } else {
+            xs.len()
+        };
         out.resize(total, 0.0);
         if let Some(chan) = self.chan.as_mut() {
             if chan.retune() {
@@ -221,14 +229,24 @@ impl Demod {
                 } else {
                     (&self.tr_odd, &self.ti_odd, &self.tr_even, &self.ti_even)
                 };
-                let (dr4, di4, pr4, pi4, hr4, hi4) =
-                    (F4::splat(dr), F4::splat(di), F4::splat(pr), F4::splat(pi), F4::splat(hr), F4::splat(hi));
+                let (dr4, di4, pr4, pi4, hr4, hi4) = (
+                    F4::splat(dr),
+                    F4::splat(di),
+                    F4::splat(pr),
+                    F4::splat(pi),
+                    F4::splat(hr),
+                    F4::splat(hi),
+                );
                 let fours = pairs / 4;
                 for q in 0..fours {
                     let p = 4 * q;
                     let w: &[f32; 16] = flat[4 * p..4 * p + 16].try_into().unwrap();
-                    let [xr, xi, zr, zi] =
-                        F4::transpose([F4::load(&w[0..]), F4::load(&w[4..]), F4::load(&w[8..]), F4::load(&w[12..])]);
+                    let [xr, xi, zr, zi] = F4::transpose([
+                        F4::load(&w[0..]),
+                        F4::load(&w[4..]),
+                        F4::load(&w[8..]),
+                        F4::load(&w[12..]),
+                    ]);
                     let (xr, xi, zr, zi) = (xr - dr4, xi - di4, zr - dr4, zi - di4);
                     let (ur, ui) = (F4::load(&ter[p..]), F4::load(&tei[p..]));
                     let (c, s) = (pr4 * ur - pi4 * ui, pr4 * ui + pi4 * ur);
@@ -253,8 +271,10 @@ impl Demod {
                 // have room for the last pass's overrun past ny, which is not used.)
                 let half = |e: &[f32], c: &[f32], f: &mut [f32]| {
                     for j in (0..ny).step_by(4 * GROUPS) {
-                        let ew: &[f32; E + 4 * GROUPS] = e[j..j + E + 4 * GROUPS].try_into().unwrap();
-                        let cw: &[f32; 4 * GROUPS] = c[j + HB / 4..j + HB / 4 + 4 * GROUPS].try_into().unwrap();
+                        let ew: &[f32; E + 4 * GROUPS] =
+                            e[j..j + E + 4 * GROUPS].try_into().unwrap();
+                        let cw: &[f32; 4 * GROUPS] =
+                            c[j + HB / 4..j + HB / 4 + 4 * GROUPS].try_into().unwrap();
                         let mut a: [F4; GROUPS] = std::array::from_fn(|g| F4::load(&cw[4 * g..]));
                         for t in 0..=HB / 2 {
                             let ht = F4::splat(h[2 * t]);
@@ -280,7 +300,11 @@ impl Demod {
                 self.rot = Cf::new(pr, pi) * Cf::new(self.tr[m], self.ti[m]);
             }
             self.rot = self.rot / self.rot.abs();
-            let (fr, fq) = if decimated { (&mut self.yr, &mut self.yi) } else { (&mut self.wr, &mut self.wi) };
+            let (fr, fq) = if decimated {
+                (&mut self.yr, &mut self.yi)
+            } else {
+                (&mut self.wr, &mut self.wi)
+            };
             let (yr, yi): (&[f32], &[f32]) = match self.chan.as_mut() {
                 Some(chan) if ny > 0 => {
                     chan.look(&fr[P..P + ny], &fq[P..P + ny]);

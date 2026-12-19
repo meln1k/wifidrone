@@ -37,7 +37,8 @@ impl Pair {
         (f32::from_bits(v as u32), f32::from_bits((v >> 32) as u32))
     }
     fn store(&self, a: f32, b: f32) {
-        self.0.store(a.to_bits() as u64 | (b.to_bits() as u64) << 32, Relaxed);
+        self.0
+            .store(a.to_bits() as u64 | (b.to_bits() as u64) << 32, Relaxed);
     }
 }
 
@@ -88,7 +89,11 @@ pub fn taps(width: f32, fs: f64) -> [f32; TAPS] {
         let k = i as f64 - n1 / 2.0;
         let fi = i as f64;
         let win = 0.42 - 0.5 * (2.0 * PI * fi / n1).cos() + 0.08 * (4.0 * PI * fi / n1).cos();
-        *hi = ((if k == 0.0 { 2.0 * fc } else { (2.0 * PI * fc * k).sin() / (PI * k) }) * win) as f32;
+        *hi = ((if k == 0.0 {
+            2.0 * fc
+        } else {
+            (2.0 * PI * fc * k).sin() / (PI * k)
+        }) * win) as f32;
         sum += *hi as f64;
     }
     for hi in h.iter_mut() {
@@ -169,7 +174,12 @@ pub struct ChannelRun {
 
 /// The filter's two sides. fs: the stream's rate where the filter sits; fs_in: its rate as it came; shift_hz: how far
 /// the stream's own 0 Hz lies under the carrier; always_in: in whatever the sync's noise (the bench's --filter-in).
-pub fn channel_filter(fs: f64, fs_in: f64, shift_hz: f64, always_in: bool) -> (ChannelRun, ChannelSteer) {
+pub fn channel_filter(
+    fs: f64,
+    fs_in: f64,
+    shift_hz: f64,
+    always_in: bool,
+) -> (ChannelRun, ChannelSteer) {
     let carrier = CarrierSpan::new(fs, fs_in, shift_hz);
     let shared = Arc::new(Shared {
         want: Pair::default(),
@@ -232,14 +242,22 @@ impl ChannelSteer {
         self.acq.on = false;
         let depth = s.blank - s.tip;
         let at = s.sign * (s.tip + 1.75 * depth);
-        let sm = if self.at_n == 0 { 1.0 } else { min(1.0, seconds / SMOOTH_S) as f32 };
+        let sm = if self.at_n == 0 {
+            1.0
+        } else {
+            min(1.0, seconds / SMOOTH_S) as f32
+        };
         self.at_n += 1;
         self.at += sm * (at - self.at);
         self.now += sm * (depth - self.now);
         let decay = (1.0 - seconds / 60.0) as f32;
         self.depth = max(max(self.depth * decay, self.now), s.depth_ref);
         self.tip_reach = max(self.tip_reach * decay, self.tip_reach_now(s.sign));
-        let noisy = self.noise.update(s.snr, min(1.0, seconds / JUDGE_S) as f32, min(1.0, seconds / LEAVE_S) as f32);
+        let noisy = self.noise.update(
+            s.snr,
+            min(1.0, seconds / JUDGE_S) as f32,
+            min(1.0, seconds / LEAVE_S) as f32,
+        );
         if !noisy && !self.always_in {
             if width > 0.0 {
                 want.width = 0.0;
@@ -247,10 +265,16 @@ impl ChannelSteer {
             }
             return;
         }
-        let by_levels =
-            if self.depth >= MIN_DEPTH { clamp((DEPTHS * self.depth).round(), MIN_MHZ, MAX_MHZ) } else { MAX_MHZ };
-        let by_spectrum =
-            if self.tip_reach > 0.0 { min((2.0 * (self.tip_reach + TIP_ROOM_MHZ)).round(), MAX_MHZ) } else { 0.0 };
+        let by_levels = if self.depth >= MIN_DEPTH {
+            clamp((DEPTHS * self.depth).round(), MIN_MHZ, MAX_MHZ)
+        } else {
+            MAX_MHZ
+        };
+        let by_spectrum = if self.tip_reach > 0.0 {
+            min((2.0 * (self.tip_reach + TIP_ROOM_MHZ)).round(), MAX_MHZ)
+        } else {
+            0.0
+        };
         let w = max(by_levels, by_spectrum);
         if width <= 0.0 || (w - width).abs() >= 2.0 {
             want.width = w;
@@ -360,7 +384,14 @@ impl ChannelRun {
     /// A chunk of the stream: r and q hold HISTORY entries in front (this one's to fill) and then n samples. Fills
     /// `out_r`, `out_q` with what the discriminator reads: the chunk through the filter, or with the filter out the
     /// chunk delayed by half its length.
-    pub fn run(&mut self, r: &mut [f32], q: &mut [f32], n: usize, out_r: &mut Vec<f32>, out_q: &mut Vec<f32>) {
+    pub fn run(
+        &mut self,
+        r: &mut [f32],
+        q: &mut [f32],
+        n: usize,
+        out_r: &mut Vec<f32>,
+        out_q: &mut Vec<f32>,
+    ) {
         r[..HISTORY].copy_from_slice(&self.hist_r);
         q[..HISTORY].copy_from_slice(&self.hist_q);
         self.hist_r.copy_from_slice(&r[n..n + HISTORY]);
@@ -387,7 +418,8 @@ impl ChannelRun {
         let whole = n - n % W;
         for j in (0..whole).step_by(W) {
             let sw: &[f32; W + HISTORY] = s[j..j + W + HISTORY].try_into().unwrap();
-            let mut acc: [F4; GROUPS] = std::array::from_fn(|g| F4::splat(h[D]) * F4::load(&sw[4 * g + D..]));
+            let mut acc: [F4; GROUPS] =
+                std::array::from_fn(|g| F4::splat(h[D]) * F4::load(&sw[4 * g + D..]));
             for t in 0..D {
                 let ht = F4::splat(h[t]);
                 for (g, a) in acc.iter_mut().enumerate() {

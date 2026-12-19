@@ -50,7 +50,11 @@ fn main() {
     let offset = offset.expect("--offset HZ: the carrier from the recording's centre");
     let mut f = std::fs::File::open(&file).expect("the recording");
     f.seek(SeekFrom::Start((start * fs) as u64 * 4)).unwrap();
-    let total = if seconds > 0.0 { (seconds * fs) as usize } else { usize::MAX };
+    let total = if seconds > 0.0 {
+        (seconds * fs) as usize
+    } else {
+        usize::MAX
+    };
     let mut out = std::io::BufWriter::new(std::io::stdout());
     let sink = Box::new(move |fr: &analog::Frame| {
         if frames {
@@ -130,5 +134,9 @@ fn main() {
         s.lines
     );
     let secs = done as f64 / fs;
-    eprintln!("cpu per second of IQ: demod {:.0} ms, decode {:.0} ms", t_demod / secs * 1e3, t_decode / secs * 1e3);
+    eprintln!(
+        "cpu per second of IQ: demod {:.0} ms, decode {:.0} ms",
+        t_demod / secs * 1e3,
+        t_decode / secs * 1e3
+    );
 }

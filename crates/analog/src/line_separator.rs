@@ -28,7 +28,11 @@ pub struct Place {
 
 impl Default for Place {
     fn default() -> Self {
-        Place { field: -1, k: -1, epoch: 0 }
+        Place {
+            field: -1,
+            k: -1,
+            epoch: 0,
+        }
     }
 }
 
@@ -73,7 +77,8 @@ fn sinc(x: f64) -> f64 {
 /// kernel that reaches `half` samples either side.
 fn tap(tau: f64, half: f64, fc: f64, beta: f64) -> f64 {
     let r = tau / half;
-    2.0 * fc * sinc(2.0 * fc * tau) * bessel_i0(beta * max(0.0, 1.0 - r * r).sqrt()) / bessel_i0(beta)
+    2.0 * fc * sinc(2.0 * fc * tau) * bessel_i0(beta * max(0.0, 1.0 - r * r).sqrt())
+        / bessel_i0(beta)
 }
 
 /// Taps as floats, scaled to add up to 1.
@@ -142,7 +147,6 @@ fn fir(inp: &[f32], off: usize, out: &mut [f32], h: &[f32], n: usize) {
     }
 }
 
-
 /// A line on the pixel grid, as take() and refer() leave it.
 #[derive(Clone, Default)]
 struct Line {
@@ -179,7 +183,12 @@ struct Drawn {
 
 impl Default for Drawn {
     fn default() -> Self {
-        Drawn { field: -1, k: -1, col: false, calm: false }
+        Drawn {
+            field: -1,
+            k: -1,
+            col: false,
+            calm: false,
+        }
     }
 }
 
@@ -275,8 +284,10 @@ impl LineSeparator {
         self.step = s.window.width_us * us / w as f64;
         self.wsc = 2.0 * PI * s.fsc / self.fs;
         let fg = self.fs / self.step;
-        self.b0 = PRE + lround((5.8 + LATE_US - s.window.start_us) / s.window.width_us * w as f64) as usize;
-        self.b1 = PRE + lround((7.4 + LATE_US - s.window.start_us) / s.window.width_us * w as f64) as usize;
+        self.b0 = PRE
+            + lround((5.8 + LATE_US - s.window.start_us) / s.window.width_us * w as f64) as usize;
+        self.b1 = PRE
+            + lround((7.4 + LATE_US - s.window.start_us) / s.window.width_us * w as f64) as usize;
         // the resampler: a low-pass with its edge at EDGE_MHZ, for each of PHASES + 1 points between two samples
         let fc = EDGE_MHZ as f64 * 1e6 / self.fs;
         let half = (TAPS / 2) as f64;
@@ -284,14 +295,25 @@ impl LineSeparator {
         let mut kept = 0f64;
         for ph in 0..=PHASES {
             let v: Vec<f64> = (0..TAPS)
-                .map(|t| tap(t as f64 - (half - 1.0) - ph as f64 / PHASES as f64, half, fc, 6.0))
+                .map(|t| {
+                    tap(
+                        t as f64 - (half - 1.0) - ph as f64 / PHASES as f64,
+                        half,
+                        fc,
+                        6.0,
+                    )
+                })
                 .collect();
             normalised(&v, &mut self.h[ph]);
             kept += gain_at(&self.h[ph], self.wsc);
         }
         self.kept = (kept / (PHASES + 1) as f64) as f32;
-        self.ec = (0..n).map(|x| (self.wsc * self.step * x as f64).cos() as f32).collect();
-        self.es = (0..n).map(|x| (self.wsc * self.step * x as f64).sin() as f32).collect();
+        self.ec = (0..n)
+            .map(|x| (self.wsc * self.step * x as f64).cos() as f32)
+            .collect();
+        self.es = (0..n)
+            .map(|x| (self.wsc * self.step * x as f64).sin() as f32)
+            .collect();
         lowpass(&mut self.hc, 1.3e6 / fg);
         lowpass(&mut self.hy, 1.0e6 / fg);
         lowpass(&mut self.h3, 3.0e6 / fg);
@@ -303,7 +325,14 @@ impl LineSeparator {
         for a in [&mut self.su, &mut self.sv] {
             *a = vec![0.0; padded + calm_room];
         }
-        for a in [&mut self.u, &mut self.v, &mut self.cu, &mut self.cv, &mut self.pu, &mut self.pv] {
+        for a in [
+            &mut self.u,
+            &mut self.v,
+            &mut self.cu,
+            &mut self.cv,
+            &mut self.pu,
+            &mut self.pv,
+        ] {
             *a = vec![0.0; n];
         }
         self.inbuf = vec![0.0; (n as f64 * self.step) as usize + 4 * TAPS];
@@ -380,7 +409,14 @@ impl LineSeparator {
 
     /// One of the picture's lines: the line that starts at ls, off the ring of the discriminator's output onto the
     /// pixel grid, against these levels. Its burst comes back; nothing when the line is not in the ring.
-    pub fn take(&mut self, r: &SampleRings, ls: f64, at: Place, sign: f32, lv: LevelPair) -> Option<Burst> {
+    pub fn take(
+        &mut self,
+        r: &SampleRings,
+        ls: f64,
+        at: Place,
+        sign: f32,
+        lv: LevelPair,
+    ) -> Option<Burst> {
         let li = self.next(at);
         let n = self.n;
         {
@@ -447,7 +483,15 @@ impl LineSeparator {
     }
 
     /// The stream's samples (inp[0] is sample `first`) onto the pixel grid, 0 at blanking and 1 at white.
-    fn onto_grid(l: &mut Line, inp: &[f32], h: &[[f32; TAPS]], base: f64, first: i64, step: f64, n: usize) {
+    fn onto_grid(
+        l: &mut Line,
+        inp: &[f32],
+        h: &[[f32; TAPS]],
+        base: f64,
+        first: i64,
+        step: f64,
+        n: usize,
+    ) {
         let kn = l.sign / (2.5 * l.depth);
         let off = l.blank;
         let off0 = first + (TAPS / 2 - 1) as i64;
@@ -486,7 +530,10 @@ impl LineSeparator {
         let c = l.ph0.cos() as f32;
         let sn = l.ph0.sin() as f32;
         let mhz = 2.5 * l.depth / self.kept;
-        Burst { mean: Cf::new(br * c + bi * sn, bi * c - br * sn) * mhz, noise: var / cnt * mhz * mhz }
+        Burst {
+            mean: Cf::new(br * c + bi * sn, bi * c - br * sn) * mhz,
+            noise: var / cnt * mhz * mhz,
+        }
     }
 
     /// ... what the burst lock made of that burst.
@@ -535,13 +582,20 @@ impl LineSeparator {
         let below = mid.at.field == self.drawn.field && mid.at.k == self.drawn.k + 1;
         let above_col = below && mid.col && self.drawn.col;
         let runs_on = below && calm && self.drawn.calm;
-        self.drawn = Drawn { field: mid.at.field, k: mid.at.k, col: mid.col, calm };
+        self.drawn = Drawn {
+            field: mid.at.field,
+            k: mid.at.k,
+            col: mid.col,
+            calm,
+        };
         if !mid.have {
             row[..self.w].fill(BLACK);
         } else if !mid.col {
             self.grey(row, mi);
         } else {
-            let beside = |x: &Line, k: i64| x.col && x.at.field == mid.at.field && x.at.k == k && x.at.epoch == mid.at.epoch;
+            let beside = |x: &Line, k: i64| {
+                x.col && x.at.field == mid.at.field && x.at.k == k && x.at.epoch == mid.at.epoch
+            };
             let up = beside(&self.line[ui], mid.at.k - lag as i64).then_some(ui);
             let dn = beside(cur, mid.at.k + lag as i64).then_some(ci);
             self.separate(up, mi, dn);
@@ -588,16 +642,24 @@ impl LineSeparator {
         let sp = |v: f32| F4::splat(v);
         let (gu, gd, inv, near2) = (sp(gu), sp(gd), sp(inv), sp(near2));
         let (rr, ri, vr, vi) = (sp(rr), sp(ri), sp(vr), sp(vi));
-        let (zero, one, half, two, tiny, none) = (sp(0.0), sp(1.0), sp(0.5), sp(2.0), sp(1e-12), sp(NONE));
+        let (zero, one, half, two, tiny, none) =
+            (sp(0.0), sp(1.0), sp(0.5), sp(2.0), sp(1e-12), sp(NONE));
         let ld = |v: &[f32], x: usize| F4::load(&v[x..]);
         for x in (0..self.n).step_by(4) {
             let (l, cr, ci) = (ld(&mid.yl, x), ld(&mid.qr, x), ld(&mid.qi, x));
             let wu = gu * (((none - (l - ld(&upl.yl, x)).abs4()) * inv).max(zero)).min(one);
             let wd = gd * (((none - (l - ld(&dnl.yl, x)).abs4()) * inv).max(zero)).min(one);
             let m = wu.max(wd);
-            let (ur, ui, dr, di) = (ld(&upl.qr, x), ld(&upl.qi, x), ld(&dnl.qr, x), ld(&dnl.qi, x));
-            let eu = ((cr - ur) * (cr - ur) + (ci - ui) * (ci - ui)).min((cr + ur) * (cr + ur) + (ci + ui) * (ci + ui));
-            let ed = ((cr - dr) * (cr - dr) + (ci - di) * (ci - di)).min((cr + dr) * (cr + dr) + (ci + di) * (ci + di));
+            let (ur, ui, dr, di) = (
+                ld(&upl.qr, x),
+                ld(&upl.qi, x),
+                ld(&dnl.qr, x),
+                ld(&dnl.qi, x),
+            );
+            let eu = ((cr - ur) * (cr - ur) + (ci - ui) * (ci - ui))
+                .min((cr + ur) * (cr + ur) + (ci + ui) * (ci + ui));
+            let ed = ((cr - dr) * (cr - dr) + (ci - di) * (ci - di))
+                .min((cr + dr) * (cr + dr) + (ci + di) * (ci + di));
             let pu = wu * (ed + near2);
             let pd = wd * (eu + near2);
             let ws = one / (pu + pd).max(tiny);
@@ -607,7 +669,8 @@ impl LineSeparator {
             let hi = ci - half * m * (ci - ni);
             let ar = hi * vr + hr * rr;
             let ai = hi * vi - hr * ri;
-            (ld(&mid.s, PAD + x) - two * (ar * ld(&self.ec, x) - ai * ld(&self.es, x))).store(&mut self.y[PAD + x..]);
+            (ld(&mid.s, PAD + x) - two * (ar * ld(&self.ec, x) - ai * ld(&self.es, x)))
+                .store(&mut self.y[PAD + x..]);
             let g = if calm { one } else { m };
             (hr * g).store(&mut self.u[x..]);
             (hi * g).store(&mut self.v[x..]);

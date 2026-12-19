@@ -61,7 +61,8 @@ impl Fold {
         self.n.clear();
         self.o = if wraps { bins_n } else { 0 };
         self.ps.clear();
-        self.ps.resize((if wraps { 3 } else { 1 }) * bins_n + 1, 0.0);
+        self.ps
+            .resize((if wraps { 3 } else { 1 }) * bins_n + 1, 0.0);
         self.front = [self.bins(-0.9), self.bins(-0.3)];
         self.tip = [self.bins(0.8), self.bins(4.0)];
         self.back = [self.bins(5.6), self.bins(8.6)];
@@ -123,7 +124,13 @@ impl Fold {
             return None;
         }
         let edge = self.edge_of(e, tp, bk)?;
-        Some(FoldPulse { edge, tip: tp, blank: bk, depth: best, lowest })
+        Some(FoldPulse {
+            edge,
+            tip: tp,
+            blank: bk,
+            depth: best,
+            lowest,
+        })
     }
 
     /// How much like an hsync that begins at bin k the fold looks there: how far most of a sync tip lies under what
@@ -156,7 +163,8 @@ impl Fold {
             if blank - low < 0.5 * (blank - tip) {
                 return None;
             }
-            edge = l0 as f64 + (self.mean(l0, l1) - low) as f64 / (blank - low) as f64 * (l1 - l0) as f64;
+            edge = l0 as f64
+                + (self.mean(l0, l1) - low) as f64 / (blank - low) as f64 * (l1 - l0) as f64;
             let again = lround(edge) as i32;
             if again == c || (again - c).abs() > self.e_to {
                 break;

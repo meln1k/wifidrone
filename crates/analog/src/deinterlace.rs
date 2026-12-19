@@ -32,7 +32,16 @@ impl Deinterlacer {
     /// Lines [y0, y1) of the frame. Line y reads field rows up to y / 2 + 1 (upper) or (y + 1) / 2 (lower), so a
     /// field still being drawn can go out in parts, each the same as in the whole frame.
     #[allow(clippy::too_many_arguments)]
-    pub fn smooth(&mut self, f: &[u8], upper: bool, w: usize, a: usize, out: &mut [u8], y0: usize, y1: usize) {
+    pub fn smooth(
+        &mut self,
+        f: &[u8],
+        upper: bool,
+        w: usize,
+        a: usize,
+        out: &mut [u8],
+        y0: usize,
+        y1: usize,
+    ) {
         let rowb = w * 4;
         let y1 = min(y1, 2 * a);
         if y0 >= y1 || a == 0 {
@@ -41,7 +50,8 @@ impl Deinterlacer {
         let own = if upper { 0 } else { 1 };
         let mut y = y0 + ((y0 & 1) != own) as usize;
         while y < y1 {
-            out[y * rowb..(y + 1) * rowb].copy_from_slice(&f[(y >> 1) * rowb..((y >> 1) + 1) * rowb]);
+            out[y * rowb..(y + 1) * rowb]
+                .copy_from_slice(&f[(y >> 1) * rowb..((y >> 1) + 1) * rowb]);
             y += 2;
         }
         let r_lo = (y0 >> 1).saturating_sub(1);
@@ -82,7 +92,10 @@ impl Deinterlacer {
             for x in 0..w {
                 let d = self.dir[x] as isize * 4;
                 for i in x * 4..x * 4 + 4 {
-                    let m = ((p[(i as isize + d) as usize] as u16 + q[(i as isize - d) as usize] as u16 + 1) >> 1) as u8;
+                    let m = ((p[(i as isize + d) as usize] as u16
+                        + q[(i as isize - d) as usize] as u16
+                        + 1)
+                        >> 1) as u8;
                     dst[i] = min(max(m, min(p[i], q[i])), max(p[i], q[i]));
                 }
             }

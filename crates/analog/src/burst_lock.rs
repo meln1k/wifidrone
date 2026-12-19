@@ -53,8 +53,14 @@ const DRIFT: f64 = 0.0005;
 const NOISE: f32 = 0.3;
 const BURST_ON: f32 = 3.0;
 const BURST_OFF: f32 = 2.0;
-const MEAN_CALM: Calm = Calm { share: 0.1, cells: 3 };
-const EACH_CALM: Calm = Calm { share: 0.3, cells: 2 };
+const MEAN_CALM: Calm = Calm {
+    share: 0.1,
+    cells: 3,
+};
+const EACH_CALM: Calm = Calm {
+    share: 0.3,
+    cells: 2,
+};
 const EACH_HI: f32 = 50.0;
 const EACH_LO: f32 = 30.0;
 
@@ -68,7 +74,12 @@ struct BurstsOverNoise {
 
 impl BurstsOverNoise {
     const fn new() -> Self {
-        BurstsOverNoise { power: 0.0, noise: 0.0, lines: 0, clean: true }
+        BurstsOverNoise {
+            power: 0.0,
+            noise: 0.0,
+            lines: 0,
+            clean: true,
+        }
     }
     fn add(&mut self, b: Cf, line_noise: f32) {
         self.lines = min(self.lines + 1, LINES);
@@ -140,7 +151,11 @@ impl BurstLock {
     /// How noisy the sync is now (SyncNoise::snr).
     pub fn sync_snr(&mut self, snr: f32) {
         self.noise.update(snr, 0.02, 0.02);
-        self.snr = if self.snr > 0.0 { self.snr + 0.1 * (snr - self.snr) } else { snr };
+        self.snr = if self.snr > 0.0 {
+            self.snr + 0.1 * (snr - self.snr)
+        } else {
+            snr
+        };
     }
 
     /// The bursts are averaged: a line whose hsync was not found has colour too, if the decoder has its start.
@@ -178,7 +193,11 @@ impl BurstLock {
     pub fn line(&mut self, burst: &Burst, li: i64, depth: f32) -> (bool, bool) {
         let b = burst.mean;
         let mag = b.abs();
-        let pred = if self.last_line < 0 { b.arg() as f64 } else { self.phase + self.dphi * (li - self.last_line) as f64 };
+        let pred = if self.last_line < 0 {
+            b.arg() as f64
+        } else {
+            self.phase + self.dphi * (li - self.last_line) as f64
+        };
         self.bursts.add(b, burst.noise);
         let now = self.way();
         let mean = now == Way::Mean;
@@ -229,7 +248,11 @@ impl BurstLock {
         if self.zn < MIN {
             return self.on;
         }
-        let coh = if self.zmag > 0.0 { min(1.0, self.z.abs() / self.zmag) } else { 0.0 };
+        let coh = if self.zmag > 0.0 {
+            min(1.0, self.z.abs() / self.zmag)
+        } else {
+            0.0
+        };
         let on = self.killer(coh > if self.on { OFF } else { ON });
         let s = self.z.norm();
         let share = s / max(s + NOISE * self.nvar, 1e-12);
@@ -246,7 +269,10 @@ impl BurstLock {
             return Calm::default();
         }
         let t = min(1.0, (EACH_HI - self.snr) / (EACH_HI - EACH_LO));
-        Calm { share: 1.0 - t * (1.0 - EACH_CALM.share), cells: lround((t * EACH_CALM.cells as f32) as f64) as i32 }
+        Calm {
+            share: 1.0 - t * (1.0 - EACH_CALM.share),
+            cells: lround((t * EACH_CALM.cells as f32) as f64) as i32,
+        }
     }
 
     fn note(&mut self, li: i64, mag: f32, e: f32) {
@@ -257,7 +283,11 @@ impl BurstLock {
 
     /// The colour killer, with hysteresis: on at 40 good bursts' count, off at 0.
     fn killer(&mut self, ok: bool) -> bool {
-        self.good = if ok { min(self.good + 1, 60) } else { max(self.good - 2, 0) };
+        self.good = if ok {
+            min(self.good + 1, 60)
+        } else {
+            max(self.good - 2, 0)
+        };
         if !self.on && self.good >= 40 {
             self.on = true;
         }

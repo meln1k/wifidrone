@@ -151,7 +151,11 @@ impl PictureOpts {
         self.comb as u8 | (self.smooth_lines as u8) << 1 | (self.strips as u8) << 2
     }
     fn of_bits(b: u8) -> Self {
-        PictureOpts { comb: b & 1 != 0, smooth_lines: b & 2 != 0, strips: b & 4 != 0 }
+        PictureOpts {
+            comb: b & 1 != 0,
+            smooth_lines: b & 2 != 0,
+            strips: b & 4 != 0,
+        }
     }
 }
 
@@ -362,7 +366,11 @@ impl Decoder {
             acquisitions: self.acquisitions,
             losses: self.losses,
             line_us: self.t / self.fs * 1e6,
-            lock_recent: if self.recent_n > 0 { self.recent_locked as f32 / self.recent_n as f32 } else { 0.0 },
+            lock_recent: if self.recent_n > 0 {
+                self.recent_locked as f32 / self.recent_n as f32
+            } else {
+                0.0
+            },
             std_name: self.std_.name,
             rephases: self.rephases,
             level_jumps: self.levels.jumps,
@@ -394,7 +402,11 @@ impl Decoder {
 
     /// ... and that filter as the samples about to come went through it.
     fn filtered_by(&mut self, f: Shape) {
-        self.filter_colour.set_filter(if self.o.filter_colour { f } else { Shape::default() });
+        self.filter_colour.set_filter(if self.o.filter_colour {
+            f
+        } else {
+            Shape::default()
+        });
     }
 
     /// A block of discriminator output, MHz, a piece at a time: first the filters over the whole piece into the
@@ -408,7 +420,13 @@ impl Decoder {
             self.snap = self.filt;
             self.snap_at = self.n;
             self.piece_rings = self.rings_due(pn);
-            self.filt.run(&mut self.r, piece, &mut mb[..pn], self.comb, self.piece_rings);
+            self.filt.run(
+                &mut self.r,
+                piece,
+                &mut mb[..pn],
+                self.comb,
+                self.piece_rings,
+            );
             if self.o.hold && self.piece_rings {
                 self.sync_ring.put(self.n, &mb[..pn]);
             }
@@ -420,7 +438,11 @@ impl Decoder {
             }
             let mut k = 0;
             while k < pn {
-                k += if self.acquiring { self.stretch_run(&mb[k..pn]) } else { self.quiet_run(&mb[k..pn]) };
+                k += if self.acquiring {
+                    self.stretch_run(&mb[k..pn])
+                } else {
+                    self.quiet_run(&mb[k..pn])
+                };
                 if k < pn {
                     self.track(mb[k]);
                     k += 1;
@@ -467,7 +489,9 @@ impl Decoder {
             self.line_low += 1;
         }
         // freewheel: line overdue by > 8 % with no edge (a pulse low now that may yet be an hsync counts as one)
-        if now > self.overdue_at() && !(self.low && (now - self.low_start) as f64 / self.fs * 1e6 < HS_MAX_US) {
+        if now > self.overdue_at()
+            && !(self.low && (now - self.low_start) as f64 / self.fs * 1e6 < HS_MAX_US)
+        {
             self.r.n = self.n;
             self.miss_run += 1;
             self.end_line(self.line_start + self.t, false);
@@ -531,7 +555,11 @@ impl Decoder {
             self.od_ls = self.line_start;
             self.od_t = self.t;
             let x = self.line_start + self.t * 1.08;
-            self.od_at = if self.line_start < 0.0 || !(x < 1.8e19) { u64::MAX } else { x.floor() as u64 };
+            self.od_at = if self.line_start < 0.0 || !(x < 1.8e19) {
+                u64::MAX
+            } else {
+                x.floor() as u64
+            };
         }
         self.od_at
     }
@@ -559,7 +587,13 @@ impl Decoder {
         self.r.w = from;
         let s = (from - self.piece_n0) as usize;
         let cnt = (to - from) as usize;
-        self.filt.run(&mut self.r, &self.piece[s..s + cnt], &mut unused[..cnt], self.comb, self.piece_rings);
+        self.filt.run(
+            &mut self.r,
+            &self.piece[s..s + cnt],
+            &mut unused[..cnt],
+            self.comb,
+            self.piece_rings,
+        );
     }
 
     fn set_std(&mut self, s: &'static VideoStd) {
@@ -664,15 +698,20 @@ impl Decoder {
             if self.o.force_invert && sgn > 0.0 {
                 continue;
             }
-            let Some(ps) = score_pulses(&self.acq[..self.acq_n], self.fs, sgn) else { continue };
+            let Some(ps) = score_pulses(&self.acq[..self.acq_n], self.fs, sgn) else {
+                continue;
+            };
             if ps.score > best {
                 best = ps.score;
                 bs = sgn;
                 bl = ps.levels;
                 let tus = ps.t_us;
                 if self.o.std_force == 0 {
-                    let s: &'static VideoStd =
-                        if (tus - NTSC.t_us).abs() < (tus - PAL.t_us).abs() { &NTSC } else { &PAL };
+                    let s: &'static VideoStd = if (tus - NTSC.t_us).abs() < (tus - PAL.t_us).abs() {
+                        &NTSC
+                    } else {
+                        &PAL
+                    };
                     if !std::ptr::eq(s, self.std_) {
                         self.set_std(s);
                     }
@@ -686,7 +725,11 @@ impl Decoder {
             self.line_start = -1.0;
             self.acquisitions += 1;
             // the transmitter's line period is what it was before, and known far better than from this buffer
-            let known = if self.o.hold { self.hold.period() } else { None };
+            let known = if self.o.hold {
+                self.hold.period()
+            } else {
+                None
+            };
             match known {
                 Some(k) if (self.t - k).abs() < 0.25 => self.t = k,
                 _ => self.hold.forget_period(),
@@ -726,7 +769,8 @@ impl Decoder {
         self.acquiring = false;
         self.acquisitions += 1;
         // sample j of the buffer is sample n - 1 - acq_n + j of the signal
-        self.line_start = (self.n - 1 - self.acq_n as u64) as f64 + got.edge - self.hold.reference();
+        self.line_start =
+            (self.n - 1 - self.acq_n as u64) as f64 + got.edge - self.hold.reference();
         self.hold.acquired();
     }
 
@@ -761,16 +805,35 @@ impl Decoder {
         let b = self.filt.burst(&self.r, l.ls);
         l.colour = self.colour(b, locked);
         let lv = self.drawn_against(&l);
-        let p = DrawParams { sign: self.levels.sign, tip: lv.tip, blank: lv.blank, cdel: self.filt.cdel() };
+        let p = DrawParams {
+            sign: self.levels.sign,
+            tip: lv.tip,
+            blank: lv.blank,
+            cdel: self.filt.cdel(),
+        };
         let w = self.o.width;
         let k = l.k as usize;
-        let f = if self.cur_field == 0 { &mut self.field_a } else { &mut self.field_b };
-        self.drawer.draw(&mut f[k * w..(k + 1) * w], &self.r, &l, &p, &self.filter_colour);
+        let f = if self.cur_field == 0 {
+            &mut self.field_a
+        } else {
+            &mut self.field_b
+        };
+        self.drawer.draw(
+            &mut f[k * w..(k + 1) * w],
+            &self.r,
+            &l,
+            &p,
+            &self.filter_colour,
+        );
         self.row_drawn(l.k);
     }
 
     fn comb_line(&mut self, l: &LineInfo, picture: bool, locked: bool) {
-        let at = Place { field: l.field, k: l.k, epoch: self.stream_epoch };
+        let at = Place {
+            field: l.field,
+            k: l.k,
+            epoch: self.stream_epoch,
+        };
         if picture {
             let lv = self.drawn_against(l);
             let b = self.sep.take(&self.r, l.ls, at, self.levels.sign, lv);
@@ -783,8 +846,15 @@ impl Decoder {
         if self.in_picture(above) {
             let w = self.o.width;
             let k = above as usize;
-            let f = if self.cur_field == 0 { &mut self.field_a } else { &mut self.field_b };
-            if self.sep.draw(&mut f[k * w..(k + 1) * w], &self.filter_colour) {
+            let f = if self.cur_field == 0 {
+                &mut self.field_a
+            } else {
+                &mut self.field_b
+            };
+            if self
+                .sep
+                .draw(&mut f[k * w..(k + 1) * w], &self.filter_colour)
+            {
                 self.row_drawn(above);
             }
         }
@@ -796,7 +866,9 @@ impl Decoder {
         let mut c = LineColour::default();
         if wanted {
             if let Some(b) = b {
-                let (on, v) = self.burst.line(&b, self.line_idx, self.levels.blank - self.levels.tip);
+                let (on, v) =
+                    self.burst
+                        .line(&b, self.line_idx, self.levels.blank - self.levels.tip);
                 c.on = on;
                 c.v_switched = v;
             }
@@ -810,7 +882,10 @@ impl Decoder {
     }
 
     fn drawn_against(&self, l: &LineInfo) -> LevelPair {
-        l.own.unwrap_or(LevelPair { tip: self.levels.tip, blank: self.levels.blank })
+        l.own.unwrap_or(LevelPair {
+            tip: self.levels.tip,
+            blank: self.levels.blank,
+        })
     }
 
     /// Row k of the field has been drawn: with strips, the frame lines now final go out a strip at a time.
@@ -818,7 +893,11 @@ impl Decoder {
         if !self.field_strips {
             return;
         }
-        let y1 = if self.pic.smooth_lines && self.cur_field == 1 { 2 * k + 1 } else { 2 * k + 2 } as usize;
+        let y1 = if self.pic.smooth_lines && self.cur_field == 1 {
+            2 * k + 1
+        } else {
+            2 * k + 2
+        } as usize;
         if y1 >= self.part_y + 2 * STRIP_ROWS {
             self.put_part(y1);
         }
@@ -854,7 +933,13 @@ impl Decoder {
         if y1 >= h {
             self.frames_out += 1;
         }
-        (self.sink)(&Frame { data: &self.frame, width: self.o.width, height: h, y0, y1 });
+        (self.sink)(&Frame {
+            data: &self.frame,
+            width: self.o.width,
+            height: h,
+            y0,
+            y1,
+        });
     }
 
     /// The line in hand is closed, and the next begins at next_start. moved: its sync was at other levels.
@@ -864,8 +949,14 @@ impl Decoder {
             if self.hold.coasting() && self.rhythm.knows(self.cur_field) {
                 self.vert.reset();
             } else {
-                let s = SyncSamples { ring: &self.sync_ring, n: self.n };
-                let lv = LevelPair { tip: self.levels.tip, blank: self.levels.blank };
+                let s = SyncSamples {
+                    ring: &self.sync_ring,
+                    n: self.n,
+                };
+                let lv = LevelPair {
+                    tip: self.levels.tip,
+                    blank: self.levels.blank,
+                };
                 let found = self.vert.line(
                     &s,
                     self.line_start,
@@ -890,12 +981,22 @@ impl Decoder {
                 // field start: phase of the broad-pulse start inside this line
                 let mut ph = (self.line_longrun_start as f64 - self.line_start) / self.t;
                 ph -= (ph + 0.25).floor();
-                self.pending_start = Some(FieldStart { kind: if ph.abs() < 0.25 { 0 } else { 1 }, line: self.line_idx });
+                self.pending_start = Some(FieldStart {
+                    kind: if ph.abs() < 0.25 { 0 } else { 1 },
+                    line: self.line_idx,
+                });
             }
         }
         if self.pending_start.is_none() {
-            let in_hand = FieldStart { kind: self.cur_field, line: self.field_line0 };
-            let wait = if self.hold.holding() { VertSync::WAIT } else { 0 };
+            let in_hand = FieldStart {
+                kind: self.cur_field,
+                line: self.field_line0,
+            };
+            let wait = if self.hold.holding() {
+                VertSync::WAIT
+            } else {
+                0
+            };
             if let Some(due) = self.rhythm.overdue(in_hand, self.line_idx - wait) {
                 self.fields_coasted += 1;
                 self.start_field(due);
@@ -930,7 +1031,10 @@ impl Decoder {
 
     /// A field start has been found: the field begins there, or where the rhythm says, or not at all.
     fn found_start(&mut self, s: FieldStart, by: StartBy) {
-        let in_hand = FieldStart { kind: self.cur_field, line: self.field_line0 };
+        let in_hand = FieldStart {
+            kind: self.cur_field,
+            line: self.field_line0,
+        };
         let fl = self.std_.field_lines;
         let at = if self.o.flywheel {
             if by == StartBy::Run {
@@ -953,7 +1057,8 @@ impl Decoder {
 
     fn sync_snr(&self) -> f32 {
         if !self.acquiring && self.levels.settled() {
-            self.noise.snr(self.levels.blank - self.levels.tip, SyncNoise::LINES)
+            self.noise
+                .snr(self.levels.blank - self.levels.tip, SyncNoise::LINES)
         } else {
             0.0
         }
@@ -962,7 +1067,10 @@ impl Decoder {
     /// The line in hand has ended (with the hold): how noisy its sync is, and the line into the fold. Returns where
     /// the next line begins.
     fn held_line(&mut self, next: f64, broad: bool) -> f64 {
-        let s = SyncSamples { ring: &self.sync_ring, n: self.n };
+        let s = SyncSamples {
+            ring: &self.sync_ring,
+            n: self.n,
+        };
         if self.noise.line(&s, self.line_start, self.fs, self.std_.fsc) {
             let depth = self.levels.blank - self.levels.tip;
             if self.noise.round() {
@@ -974,7 +1082,11 @@ impl Decoder {
                 self.snr_now = self.noise.snr(depth, SyncNoise::EVERY);
             }
             if self.hold.clean() && self.lines >= 128 && depth > 0.2 {
-                self.depth_ref += (if self.depth_ref > 0.0 { 1.0 / 16.0 } else { 1.0 }) * (depth - self.depth_ref);
+                self.depth_ref += (if self.depth_ref > 0.0 {
+                    1.0 / 16.0
+                } else {
+                    1.0
+                }) * (depth - self.depth_ref);
             }
         }
         let line = Line {
@@ -985,7 +1097,10 @@ impl Decoder {
             broad,
             t: self.t,
             sign: self.levels.sign,
-            levels: LevelPair { tip: self.levels.tip, blank: self.levels.blank },
+            levels: LevelPair {
+                tip: self.levels.tip,
+                blank: self.levels.blank,
+            },
             snr: self.snr_now,
         };
         let v = self.hold.line(&s, &line);
@@ -1015,7 +1130,13 @@ impl Decoder {
         }
         if !self.o.fields && self.have_a && self.have_b {
             let (w, a) = (self.o.width, self.std_.window.lines);
-            weave(as_bytes(&self.field_a), as_bytes(&self.field_b), w, a, as_bytes_mut(&mut self.frame));
+            weave(
+                as_bytes(&self.field_a),
+                as_bytes(&self.field_b),
+                w,
+                a,
+                as_bytes_mut(&mut self.frame),
+            );
             self.emit_frame(0, self.std_.window.frame_lines());
             self.have_a = false;
             self.have_b = false;
@@ -1030,7 +1151,9 @@ impl Decoder {
     }
 
     fn in_a_run(&self, edge: f64) -> bool {
-        self.stray_run >= 2 && self.last_stray >= 0.0 && (edge - self.last_stray - self.t).abs() < 0.03 * self.t
+        self.stray_run >= 2
+            && self.last_stray >= 0.0
+            && (edge - self.last_stray - self.t).abs() < 0.03 * self.t
     }
 
     /// An hsync-width pulse has ended: it began at edge and was len samples long.
@@ -1043,7 +1166,11 @@ impl Decoder {
         // where the hsync began: by its start, or by its end less how long hsyncs are, whichever is nearer
         let by_end = edge + len - self.hs_len;
         let odd = self.hs_len > 0.0 && (len - self.hs_len).abs() > 0.1e-6 * self.fs;
-        let at = if odd && (by_end - pred).abs() < (edge - pred).abs() { by_end } else { edge };
+        let at = if odd && (by_end - pred).abs() < (edge - pred).abs() {
+            by_end
+        } else {
+            edge
+        };
         let say = self.hold.pulses();
         let held = say == Pulses::Counted;
         let window = if held {
@@ -1150,7 +1277,11 @@ impl FrontEnd {
         };
         FrontEnd {
             demod: Demod::new(fs_in, shift_hz, run),
-            decode: Decode { dec: Decoder::new(fs_out, sink, o, picture.clone()), chan: steer, fs: fs_out },
+            decode: Decode {
+                dec: Decoder::new(fs_out, sink, o, picture.clone()),
+                chan: steer,
+                fs: fs_out,
+            },
             picture,
             dbuf: Vec::new(),
         }

@@ -242,7 +242,10 @@ impl SyncLevels {
         for &pk in &peaks[1..] {
             let v = LO as f32 + (pk as f32 + 0.5) * bw;
             if v - tipv > 0.12 * span {
-                return Some(LevelPair { tip: tipv, blank: v });
+                return Some(LevelPair {
+                    tip: tipv,
+                    blank: v,
+                });
             }
         }
         None
@@ -261,8 +264,12 @@ impl SyncLevels {
     /// A locked picture line began at ls, with its sync at the kept levels: they follow it, fast while they slide.
     pub fn measure(&mut self, r: &SampleRings, ls: f64) {
         let us = 1e-6 * self.fs;
-        let Some(t) = self.mean(r, ls + TIP_US[0] * us, ls + TIP_US[2] * us) else { return };
-        let Some(b) = self.mean(r, ls + PORCH_US[0] * us, ls + PORCH_US[2] * us) else { return };
+        let Some(t) = self.mean(r, ls + TIP_US[0] * us, ls + TIP_US[2] * us) else {
+            return;
+        };
+        let Some(b) = self.mean(r, ls + PORCH_US[0] * us, ls + PORCH_US[2] * us) else {
+            return;
+        };
         if b - t < 0.05 {
             return;
         }
@@ -321,7 +328,8 @@ impl SyncLevels {
             && (b1 - b0).abs() < 0.2 * depth
             && (front - b).abs() < 0.3 * depth
             && (b - t - depth).abs() < 0.3 * depth;
-        if !pulse || (t - self.tip).abs() <= 0.25 * depth || (b - self.blank).abs() <= 0.25 * depth {
+        if !pulse || (t - self.tip).abs() <= 0.25 * depth || (b - self.blank).abs() <= 0.25 * depth
+        {
             if pulse {
                 self.run = 0;
             } else {
@@ -333,7 +341,10 @@ impl SyncLevels {
             return LineLevels::default();
         }
         self.gap = 0;
-        if self.run > 0 && (t - self.run_tip).abs() < 0.25 * depth && (b - self.run_blank).abs() < 0.25 * depth {
+        if self.run > 0
+            && (t - self.run_tip).abs() < 0.25 * depth
+            && (b - self.run_blank).abs() < 0.25 * depth
+        {
             self.run += 1;
             self.run_tip += (t - self.run_tip) / self.run as f32;
             self.run_blank += (b - self.run_blank) / self.run as f32;
@@ -342,7 +353,10 @@ impl SyncLevels {
             self.run_tip = t;
             self.run_blank = b;
         }
-        let mut line = LineLevels { own: Some(LevelPair { tip: t, blank: b }), jumped: false };
+        let mut line = LineLevels {
+            own: Some(LevelPair { tip: t, blank: b }),
+            jumped: false,
+        };
         if self.run >= JUMP_LINES {
             self.tip = self.run_tip;
             self.blank = self.run_blank;

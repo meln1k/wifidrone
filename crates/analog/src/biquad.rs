@@ -18,7 +18,15 @@ pub struct Biquad {
 
 impl Default for Biquad {
     fn default() -> Self {
-        Biquad { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0, z1: 0.0, z2: 0.0 }
+        Biquad {
+            b0: 1.0,
+            b1: 0.0,
+            b2: 0.0,
+            a1: 0.0,
+            a2: 0.0,
+            z1: 0.0,
+            z2: 0.0,
+        }
     }
 }
 
@@ -163,10 +171,13 @@ impl FourAhead {
         let (mut z1, mut z2) = (q.z1, q.z2);
         for (xs, ys) in x.chunks_exact(4).zip(y.chunks_exact_mut(4)) {
             for k in 0..4 {
-                let ys_k = (h[0][k] * xs[0] + h[1][k] * xs[1]) + (h[2][k] * xs[2] + h[3][k] * xs[3]);
+                let ys_k =
+                    (h[0][k] * xs[0] + h[1][k] * xs[1]) + (h[2][k] * xs[2] + h[3][k] * xs[3]);
                 ys[k] = ys_k + (self.hz[0][k] * z1 + self.hz[1][k] * z2);
             }
-            let zs = |k: usize| (s[0][k] * xs[0] + s[1][k] * xs[1]) + (s[2][k] * xs[2] + s[3][k] * xs[3]);
+            let zs = |k: usize| {
+                (s[0][k] * xs[0] + s[1][k] * xs[1]) + (s[2][k] * xs[2] + s[3][k] * xs[3])
+            };
             // (a * b + c: no fused multiply-add on x86-64 without -mfma, which the C++ is not built with)
             let n1 = a21 * z2 + (a11 * z1 + zs(0));
             let n2 = a22 * z2 + (a12 * z1 + zs(1));

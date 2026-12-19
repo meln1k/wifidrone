@@ -65,7 +65,17 @@ pub fn score_pulses(buf: &[f32], fs: f64, sgn: f32) -> Option<PulseScore> {
 
 /// Every step-th sample of buf[from, to) into a fold of K bins (v: each bin's sum, n: of how many).
 #[allow(clippy::too_many_arguments)]
-fn fold_part(v: &mut [f32], n: &mut [i32], kk: i32, buf: &[f32], from: usize, to: usize, step: i32, sign: f32, t0: f64) {
+fn fold_part(
+    v: &mut [f32],
+    n: &mut [i32],
+    kk: i32,
+    buf: &[f32],
+    from: usize,
+    to: usize,
+    step: i32,
+    sign: f32,
+    t0: f64,
+) {
     let mut ph = from as f64 % t0;
     let e = frexp_exp(t0);
     if (step & (step - 1)) != 0 || !(t0 + step as f64 <= 2f64.powi(e)) {
@@ -87,7 +97,10 @@ fn fold_part(v: &mut [f32], n: &mut [i32], kk: i32, buf: &[f32], from: usize, to
     let mut i = from;
     while i < to {
         let k0 = (ph / step as f64) as usize;
-        let run = min((to - i).div_ceil(st), ((t0 - ph) / step as f64).ceil() as usize);
+        let run = min(
+            (to - i).div_ceil(st),
+            ((t0 - ph) / step as f64).ceil() as usize,
+        );
         let own = if k0 < bins { min(run, bins - k0) } else { 0 };
         for j in 0..own {
             v[k0 + j] += sign * buf[i + j * st];
@@ -137,7 +150,9 @@ pub fn acquire_by_fold(
     let mut got: Option<FoldLock> = None;
     let mut fold = Fold::default();
     for cand in [&NTSC, &PAL] {
-        if (std_force == 1 && !std::ptr::eq(cand, &NTSC)) || (std_force == 2 && !std::ptr::eq(cand, &PAL)) {
+        if (std_force == 1 && !std::ptr::eq(cand, &NTSC))
+            || (std_force == 2 && !std::ptr::eq(cand, &PAL))
+        {
             continue;
         }
         let t0 = match t_known {
@@ -158,7 +173,17 @@ pub fn acquire_by_fold(
             fold.v.resize(kk as usize, 0.0);
             fold.n.clear();
             fold.n.resize(kk as usize, 0);
-            fold_part(&mut fold.v, &mut fold.n, kk, buf, p * part, (p + 1) * part, step, sign, t0);
+            fold_part(
+                &mut fold.v,
+                &mut fold.n,
+                kk,
+                buf,
+                p * part,
+                (p + 1) * part,
+                step,
+                sign,
+                t0,
+            );
             let hs = fold.pulse(0, kk - 1);
             ok[p] = hs.is_some_and(|h| h.lowest_there());
             if let (true, Some(h)) = (ok[p], hs) {
@@ -194,7 +219,11 @@ pub fn acquire_by_fold(
         }
         let nf = n_ok as f64;
         let den = nf * sxx - sx * sx;
-        let slope = if den > 0.0 { (nf * sxy - sx * sy) / den } else { 0.0 };
+        let slope = if den > 0.0 {
+            (nf * sxy - sx * sy) / den
+        } else {
+            0.0
+        };
         let at0 = (sy - slope * sx) / nf;
         let mut inn = 0i32;
         let (mut tip_m, mut blank_m) = (0f32, 0f32);
@@ -278,7 +307,10 @@ impl UpsideDown {
         self.n = 0;
         self.wait = (Self::EVERY_S * self.fs * Self::STEP as f64) as u64;
         let score = |sgn: f32| score_pulses(&self.buf, self.fs, sgn).map_or(0.0, |p| p.score);
-        let s = Scores { own: score(sign), other: score(-sign) };
+        let s = Scores {
+            own: score(sign),
+            other: score(-sign),
+        };
         if s.other >= Self::PLAIN && s.other > s.own {
             return Some(s);
         }

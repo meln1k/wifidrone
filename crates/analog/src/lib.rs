@@ -8,7 +8,11 @@
 // The port keeps the C++'s literals (its filter Q of 0.7071, its polynomial's float constants written out to more
 // digits than an f32 holds) and its comparisons written so that a NaN goes the C++'s way (!(a < b)); and indexes
 // several arrays at once in the C++'s loops.
-#![allow(clippy::approx_constant, clippy::excessive_precision, clippy::neg_cmp_op_on_partial_ord)]
+#![allow(
+    clippy::approx_constant,
+    clippy::excessive_precision,
+    clippy::neg_cmp_op_on_partial_ord
+)]
 #![allow(clippy::needless_range_loop)]
 
 mod acquire;
@@ -38,6 +42,7 @@ pub mod video_std;
 pub use cmath::Cf;
 pub use demod::Demod;
 pub use video::{
-    as_bytes, Decode, DecoderOpts, DecoderStats, Frame, FrameSink, FrontEnd, PictureOpts, PictureSwitch, STRIP_ROWS,
+    as_bytes, Decode, DecoderOpts, DecoderStats, Frame, FrameSink, FrontEnd, PictureOpts,
+    PictureSwitch, STRIP_ROWS,
 };
 pub use video_std::{VideoStd, NTSC, PAL};

@@ -117,7 +117,9 @@ impl LineDrawer {
         self.calm_u = vec![0.0; cells];
         self.calm_v = vec![0.0; cells];
         self.calm_k = -2;
-        self.px_off = (0..w + PAD).map(|x| self.aw * x as f64 / w as f64).collect();
+        self.px_off = (0..w + PAD)
+            .map(|x| self.aw * x as f64 / w as f64)
+            .collect();
         const STRETCH: usize = FilterColour::STRETCH;
         self.sized = vec![1.0; w / 4 + STRETCH / 4 + 1];
         for q in 0..SIZED_TAPS {
@@ -128,7 +130,14 @@ impl LineDrawer {
     }
 
     /// The line into row (`width` RGBX pixels). Pixels whose samples are not in the rings are black.
-    pub fn draw(&mut self, row: &mut [u32], r: &SampleRings, l: &LineInfo, p: &DrawParams, filter: &FilterColour) {
+    pub fn draw(
+        &mut self,
+        row: &mut [u32],
+        r: &SampleRings,
+        l: &LineInfo,
+        p: &DrawParams,
+        filter: &FilterColour,
+    ) {
         let white = p.blank + 2.5 * (p.blank - p.tip);
         let yscale = 1.0 / (white - p.blank);
         // chroma -> U/V in luma units: the burst is 0.15/0.7 (NTSC 20/92.5) of black-to-white, and demodulated chroma
@@ -156,17 +165,41 @@ impl LineDrawer {
             let next = l.field == self.calm_field && l.k == self.calm_k + 1;
             self.calm_field = l.field;
             self.calm_k = l.k;
-            let calm = Calm { share: if next { c.calm.share } else { 1.0 }, cells: c.calm.cells };
+            let calm = Calm {
+                share: if next { c.calm.share } else { 1.0 },
+                cells: c.calm.cells,
+            };
             self.draw_colour_calm(row, r, base, yscale, rot, k_uv, sized, calm, x0, x1, p);
         } else if c.on {
-            self.draw_colour(row, r, base, yscale, rot, k_uv, sized, c.v_switched, x0, x1, p);
+            self.draw_colour(
+                row,
+                r,
+                base,
+                yscale,
+                rot,
+                k_uv,
+                sized,
+                c.v_switched,
+                x0,
+                x1,
+                p,
+            );
         } else {
             self.draw_grey(row, r, base, yscale, x0, x1, p);
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_grey(&self, row: &mut [u32], r: &SampleRings, base: f64, yscale: f32, x0: usize, x1: usize, p: &DrawParams) {
+    fn draw_grey(
+        &self,
+        row: &mut [u32],
+        r: &SampleRings,
+        base: f64,
+        yscale: f32,
+        x0: usize,
+        x1: usize,
+        p: &DrawParams,
+    ) {
         let (sg, sb) = (p.sign, p.sign * p.blank);
         for x in x0..x1 {
             row[x] = grey_px(luma(r, base + self.px_off[x], sg, sb, yscale));
@@ -192,7 +225,11 @@ impl LineDrawer {
         let mut x = x0;
         while x < x1 {
             // the sizes go by the four pixels as the C++ takes them, from x0 on
-            let k = if sized { k_uv * self.sized[x / 4] } else { k_uv };
+            let k = if sized {
+                k_uv * self.sized[x / 4]
+            } else {
+                k_uv
+            };
             for q in 0..min(4, x1 - x) {
                 let at = base + self.px_off[x + q];
                 let y = luma(r, at, sg, sb, yscale);
@@ -242,7 +279,10 @@ impl LineDrawer {
         for g in g0..=g1 {
             su[g - g0] = au;
             sv[g - g0] = av;
-            let (cr, ci) = chroma(r, base + self.px_off[g * CALM_STEP + CALM_STEP / 2] + p.cdel);
+            let (cr, ci) = chroma(
+                r,
+                base + self.px_off[g * CALM_STEP + CALM_STEP / 2] + p.cdel,
+            );
             au -= cr * rr - ci * ri;
             av -= cr * ri + ci * rr;
         }
@@ -264,7 +304,11 @@ impl LineDrawer {
                 sv[g] = pv[g0 + g] * self.sized[g0 + g];
             }
         }
-        let (du, dv): (&[f32], &[f32]) = if sized { (&su[..], &sv[..]) } else { (&pu[g0..], &pv[g0..]) };
+        let (du, dv): (&[f32], &[f32]) = if sized {
+            (&su[..], &sv[..])
+        } else {
+            (&pu[g0..], &pv[g0..])
+        };
         let (sg, sb) = (p.sign, p.sign * p.blank);
         for x in x0..x1 {
             let y = luma(r, base + self.px_off[x], sg, sb, yscale);

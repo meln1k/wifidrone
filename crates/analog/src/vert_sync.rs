@@ -67,7 +67,10 @@ impl VertSync {
                 k += 1;
             }
             if ok {
-                return Some(FieldStart { kind: even as i32, line: line - 3 });
+                return Some(FieldStart {
+                    kind: even as i32,
+                    line: line - 3,
+                });
             }
         }
         None
@@ -75,6 +78,8 @@ impl VertSync {
 
     /// One of the last line's half lines was a broad pulse.
     pub fn broad(&self) -> bool {
-        self.n >= 2 && (self.q[((self.n - 1) & 15) as usize] < 0.5 || self.q[((self.n - 2) & 15) as usize] < 0.5)
+        self.n >= 2
+            && (self.q[((self.n - 1) & 15) as usize] < 0.5
+                || self.q[((self.n - 2) & 15) as usize] < 0.5)
     }
 }

@@ -136,7 +136,10 @@ impl Mul for Cf {
     type Output = Cf;
     #[inline(always)]
     fn mul(self, o: Cf) -> Cf {
-        Cf::new(self.re * o.re - self.im * o.im, self.re * o.im + self.im * o.re)
+        Cf::new(
+            self.re * o.re - self.im * o.im,
+            self.re * o.im + self.im * o.re,
+        )
     }
 }
 impl MulAssign for Cf {
