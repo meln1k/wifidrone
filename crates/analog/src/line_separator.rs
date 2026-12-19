@@ -6,7 +6,8 @@
 //! the lines two away, its V-switched lines mirrored back, and draws the mean of the line's and the line above's
 //! colour. A line is drawn once the line it is combed with below it is in: one line late (NTSC) or two (PAL).
 //!
-//! The C++ writes the passes four pixels at a time; each pixel's arithmetic is its own, so here one at a time.
+//! The resampler, the low-passes and the comb go four pixels at a time in F4 lanes, as the C++'s passes do; each
+//! pixel's arithmetic is what it would have alone. The rest goes a pixel at a time.
 
 use crate::burst_lock::{Burst, Calm, LineColour};
 use crate::cmath::{lround, max, min, remainder};

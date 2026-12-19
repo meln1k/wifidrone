@@ -4,8 +4,10 @@
 //! mixed down by a free-running oscillator at the nominal subcarrier, whose phase belongs to the absolute sample index
 //! (burst and picture share it), then a 4th-order Butterworth low-pass at 1.2 MHz for each of U and V.
 //!
-//! The C++ steps the sections side by side in vector lanes, each a step behind the one before; each lane's arithmetic
-//! is Biquad::run's on the same numbers in the same order, so here each sample goes down the chain in turn.
+//! The first sections a sample goes through (brightness, colour I and Q, the sync path's low-pass) step side by side
+//! in the lanes of one F4 (Biquad4), and the second ones likewise, as in the C++; each lane's arithmetic is
+//! Biquad::run's, on the same numbers in the same order. With the comb filter the samples go into the rings as they
+//! are, and only the sync path's low-pass runs, four samples a step (FourAhead).
 
 use crate::biquad::{Biquad, Biquad4, FourAhead};
 use crate::burst_lock::Burst;
