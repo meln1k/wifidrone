@@ -295,6 +295,20 @@ impl SyncLevels {
         self.drift += (e - self.drift) / DRIFT_LINES as f32;
     }
 
+    /// The levels around the hsync of the line that starts at ls: the front porch, the tip's two halves and the back
+    /// porch's. None: some of them are not in the rings.
+    fn sync_shape(&self, r: &SampleRings, ls: f64) -> Option<[f32; 5]> {
+        let us = 1e-6 * self.fs;
+        let read = |from: f64, to: f64| self.mean(r, ls + from * us, ls + to * us);
+        Some([
+            read(-FRONT_US[0], -FRONT_US[1])?,
+            read(TIP_US[0], TIP_US[1])?,
+            read(TIP_US[1], TIP_US[2])?,
+            read(PORCH_US[0], PORCH_US[1])?,
+            read(PORCH_US[1], PORCH_US[2])?,
+        ])
+    }
+
     /// Does the line that began at ls have its sync at other levels than the kept ones? It does when there is an
     /// hsync at ls by its shape and both its levels are off the kept ones the same way by more than a quarter of the
     /// depth. The JUMP_LINES-th such line in a row at the same new levels moves the kept levels onto them.
@@ -302,23 +316,13 @@ impl SyncLevels {
         if !self.follow {
             return LineLevels::default();
         }
-        let us = 1e-6 * self.fs;
         let depth = self.blank - self.tip;
-        let read = |from: f64, to: f64| self.mean(r, ls + from * us, ls + to * us);
         let got = if depth < 0.2 {
             None
         } else {
-            (|| {
-                Some((
-                    read(-FRONT_US[0], -FRONT_US[1])?,
-                    read(TIP_US[0], TIP_US[1])?,
-                    read(TIP_US[1], TIP_US[2])?,
-                    read(PORCH_US[0], PORCH_US[1])?,
-                    read(PORCH_US[1], PORCH_US[2])?,
-                ))
-            })()
+            self.sync_shape(r, ls)
         };
-        let Some((front, t0, t1, b0, b1)) = got else {
+        let Some([front, t0, t1, b0, b1]) = got else {
             self.run = 0;
             return LineLevels::default();
         };
