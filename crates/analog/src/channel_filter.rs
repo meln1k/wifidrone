@@ -167,8 +167,12 @@ pub struct ChannelRun {
     width: f32,
     centre: f32,
     h: [f32; TAPS],
-    hist_r: [f32; HISTORY],
-    hist_q: [f32; HISTORY],
+    /// the stream's last HISTORY samples before the chunk, and then the chunk (I, Q)
+    in_r: Vec<f32>,
+    in_q: Vec<f32>,
+    /// what the discriminator reads of the chunk
+    out_r: Vec<f32>,
+    out_q: Vec<f32>,
     carrier: CarrierSpan,
 }
 
@@ -197,8 +201,10 @@ pub fn channel_filter(
             width: 0.0,
             centre: 0.0,
             h: [0.0; TAPS],
-            hist_r: [0.0; HISTORY],
-            hist_q: [0.0; HISTORY],
+            in_r: vec![0.0; HISTORY],
+            in_q: vec![0.0; HISTORY],
+            out_r: Vec::new(),
+            out_q: Vec::new(),
             carrier,
         },
         ChannelSteer {
@@ -381,30 +387,24 @@ impl ChannelRun {
         self.shared.span.store(sp.lo, sp.hi);
     }
 
-    /// A chunk of the stream: r and q hold HISTORY entries in front (this one's to fill) and then n samples. Fills
-    /// `out_r`, `out_q` with what the discriminator reads: the chunk through the filter, or with the filter out the
-    /// chunk delayed by half its length.
-    pub fn run(
-        &mut self,
-        r: &mut [f32],
-        q: &mut [f32],
-        n: usize,
-        out_r: &mut Vec<f32>,
-        out_q: &mut Vec<f32>,
-    ) {
-        r[..HISTORY].copy_from_slice(&self.hist_r);
-        q[..HISTORY].copy_from_slice(&self.hist_q);
-        self.hist_r.copy_from_slice(&r[n..n + HISTORY]);
-        self.hist_q.copy_from_slice(&q[n..n + HISTORY]);
-        out_r.clear();
-        out_q.clear();
-        if self.width <= 0.0 {
-            out_r.extend_from_slice(&r[HISTORY / 2..HISTORY / 2 + n]);
-            out_q.extend_from_slice(&q[HISTORY / 2..HISTORY / 2 + n]);
-            return;
+    /// A chunk of the stream (I, Q): what the discriminator reads of it, the chunk through the filter, or with the
+    /// filter out the chunk delayed by as much as the filter would delay it (half its length).
+    pub fn run(&mut self, r: &[f32], q: &[f32]) -> (&[f32], &[f32]) {
+        let n = r.len();
+        for (s, x, out) in [
+            (&mut self.in_r, r, &mut self.out_r),
+            (&mut self.in_q, q, &mut self.out_q),
+        ] {
+            s.extend_from_slice(x);
+            out.clear();
+            if self.width <= 0.0 {
+                out.extend_from_slice(&s[HISTORY / 2..HISTORY / 2 + n]);
+            } else {
+                Self::fir(&self.h, s, n, out);
+            }
+            s.drain(..n);
         }
-        Self::fir(&self.h, &r[..n + HISTORY], n, out_r);
-        Self::fir(&self.h, &q[..n + HISTORY], n, out_q);
+        (&self.out_r, &self.out_q)
     }
 
     /// One half of the stream through the filter: the middle tap's product first, then each pair of taps the same

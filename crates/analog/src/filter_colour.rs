@@ -113,13 +113,13 @@ mod tests {
     /// a discriminator, against the same without the filter (mixed as demod() mixes: the filter's middle at 0).
     fn left_of(f: &mut ChannelRun, centre: f32, level: f64, fsc: f64) -> f64 {
         const N: usize = 4096;
-        let (mut r, mut q) = (vec![0f32; N + HISTORY], vec![0f32; N + HISTORY]);
+        let (mut r, mut q) = (vec![0f32; N], vec![0f32; N]);
         let w = 2.0 * PI * fsc / FS;
         let mut ph = 0.0;
         for i in 0..N {
             ph += 2.0 * PI * (level - centre as f64 + 0.3 * (w * i as f64).cos()) * 1e6 / FS;
-            r[HISTORY + i] = ph.cos() as f32;
-            q[HISTORY + i] = ph.sin() as f32;
+            r[i] = ph.cos() as f32;
+            q[i] = ph.sin() as f32;
         }
         // the wobble's size in what a discriminator makes of N samples (the first 64 left out: the filter fills)
         let size = |yr: &[f32], yi: &[f32]| {
@@ -138,10 +138,9 @@ mod tests {
             }
             ar.hypot(ai)
         };
-        let plain = size(&r[HISTORY..], &q[HISTORY..]);
-        let (mut yr, mut yi) = (Vec::new(), Vec::new());
-        f.run(&mut r, &mut q, N, &mut yr, &mut yi);
-        size(&yr, &yi) / plain
+        let plain = size(&r, &q);
+        let (yr, yi) = f.run(&r, &q);
+        size(yr, yi) / plain
     }
 
     /// What the channel filter takes of a colour, measured on the filter itself: a carrier at one level with a small

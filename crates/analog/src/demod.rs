@@ -3,16 +3,16 @@
 //! halfband /2 over the even and the odd places of the mixed samples, the channel filter while the sync is noisy, and
 //! a branch-free polynomial atan2 for the discriminator.
 
-use crate::channel_filter::{ChannelRun, HISTORY};
+use crate::channel_filter::ChannelRun;
 use dsp::Cf;
 use dsp::F4;
 use std::f64::consts::PI;
+use std::ops::{Add, Mul, Sub};
 
 const HB: usize = 23;
 const TAB: usize = 4096;
 /// the halfband's history: so many even places before a chunk, and as many odd ones
 const E: usize = HB / 2;
-const P: usize = HISTORY;
 /// the halfband takes so many groups of four outputs a pass
 const GROUPS: usize = 4;
 
@@ -53,28 +53,69 @@ fn as_floats(x: &[Cf]) -> &[f32] {
     unsafe { std::slice::from_raw_parts(x.as_ptr().cast(), 2 * x.len()) }
 }
 
+/// The mixer: the sample x (re, im) less the DC d, turned by p times the table's rotation t. The one arithmetic for
+/// a sample (f32) and for four side by side (F4), so that the two always agree.
+#[inline(always)]
+fn mixed<T>(x: (T, T), d: (T, T), p: (T, T), t: (T, T)) -> (T, T)
+where
+    T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T>,
+{
+    let (xr, xi) = (x.0 - d.0, x.1 - d.1);
+    let c = p.0 * t.0 - p.1 * t.1;
+    let s = p.0 * t.1 + p.1 * t.0;
+    (xr * c - xi * s, xr * s + xi * c)
+}
+
+/// The mixer's rotation for each place in a chunk, and the same split by parity (the mixer at 40 MS/s takes four of
+/// the even places, or of the odd ones, at a time).
+struct Rotations {
+    r: Vec<f32>,
+    i: Vec<f32>,
+    by_parity: [(Vec<f32>, Vec<f32>); 2],
+}
+
+impl Rotations {
+    /// Bringing hz to 0 at fs.
+    fn new(hz: f64, fs: f64) -> Self {
+        let a = |i: usize| -2.0 * PI * hz / fs * i as f64;
+        let r: Vec<f32> = (0..TAB).map(|i| a(i).cos() as f32).collect();
+        let i: Vec<f32> = (0..TAB).map(|i| a(i).sin() as f32).collect();
+        let parity = |p: usize| {
+            let pick = |v: &[f32]| {
+                (0..TAB / 2 + 4)
+                    .map(|k| if k < TAB / 2 { v[2 * k + p] } else { 0.0 })
+                    .collect()
+            };
+            (pick(&r), pick(&i))
+        };
+        let by_parity = [parity(0), parity(1)];
+        Rotations { r, i, by_parity }
+    }
+    /// Those of places i, i + 2, i + 4 ... (re, im).
+    fn every_other(&self, i: usize) -> (&[f32], &[f32]) {
+        let (r, q) = &self.by_parity[i % 2];
+        (&r[i / 2..], &q[i / 2..])
+    }
+}
+
 pub struct Demod {
     fs_in: f64,
     fs_out: f64,
     shift: f64,
     decimate: bool,
     h: [f32; HB],
-    tr: Vec<f32>,
-    ti: Vec<f32>,
-    /// the table's even and odd entries, each straight (the mixer at 40 MS/s takes four of either at a time)
-    tr_even: Vec<f32>,
-    ti_even: Vec<f32>,
-    tr_odd: Vec<f32>,
-    ti_odd: Vec<f32>,
+    table: Rotations,
+    /// the rotation from one chunk's start to the next's, and the one at this chunk's
     step_n: Cf,
     rot: Cf,
     dc: Cf,
+    /// the last sample the discriminator had
     prev: Cf,
-    /// at 20 MS/s: mixed samples, with room in front for the channel filter's history
+    /// at 20 MS/s: the mixed samples
     wr: Vec<f32>,
     wi: Vec<f32>,
     /// at 40 MS/s: the even places (er, ei) and half the odd ones (cr, ci), each with E places of history in front,
-    /// and the halfband's output with room in front for the channel filter's history (yr, yi)
+    /// and the halfband's output (yr, yi)
     er: Vec<f32>,
     ei: Vec<f32>,
     cr: Vec<f32>,
@@ -83,8 +124,6 @@ pub struct Demod {
     yi: Vec<f32>,
     phase: usize,
     chan: Option<ChannelRun>,
-    out_r: Vec<f32>,
-    out_q: Vec<f32>,
 }
 
 impl Demod {
@@ -102,24 +141,20 @@ impl Demod {
             };
         }
         let room = TAB / 2 + 2 * HB + 4 * GROUPS;
+        let c = chan.as_ref().map_or(0.0, |c| c.centre());
         let mut d = Demod {
             fs_in,
             fs_out: if decimate { fs_in / 2.0 } else { fs_in },
-            shift: 0.0,
+            shift: shift_hz,
             decimate,
             h,
-            tr: vec![0.0; TAB],
-            ti: vec![0.0; TAB],
-            tr_even: vec![0.0; TAB / 2 + 4],
-            ti_even: vec![0.0; TAB / 2 + 4],
-            tr_odd: vec![0.0; TAB / 2 + 4],
-            ti_odd: vec![0.0; TAB / 2 + 4],
+            table: Rotations::new(0.0, fs_in),
             step_n: Cf::new(1.0, 0.0),
             rot: Cf::new(1.0, 0.0),
             dc: Cf::default(),
             prev: Cf::new(1.0, 0.0),
-            wr: vec![0.0; HB + TAB],
-            wi: vec![0.0; HB + TAB],
+            wr: vec![0.0; TAB],
+            wi: vec![0.0; TAB],
             er: vec![0.0; room],
             ei: vec![0.0; room],
             cr: vec![0.0; room],
@@ -128,11 +163,7 @@ impl Demod {
             yi: vec![0.0; room],
             phase: 0,
             chan,
-            out_r: Vec::new(),
-            out_q: Vec::new(),
         };
-        d.shift = shift_hz;
-        let c = d.chan.as_ref().map_or(0.0, |c| c.centre());
         d.tune(shift_hz + c as f64 * 1e6);
         d
     }
@@ -148,17 +179,7 @@ impl Demod {
 
     /// The mixer brings hz to 0.
     fn tune(&mut self, hz: f64) {
-        for i in 0..TAB {
-            let a = -2.0 * PI * hz / self.fs_in * i as f64;
-            self.tr[i] = a.cos() as f32;
-            self.ti[i] = a.sin() as f32;
-        }
-        for k in 0..TAB / 2 {
-            self.tr_even[k] = self.tr[2 * k];
-            self.ti_even[k] = self.ti[2 * k];
-            self.tr_odd[k] = self.tr[2 * k + 1];
-            self.ti_odd[k] = self.ti[2 * k + 1];
-        }
+        self.table = Rotations::new(hz, self.fs_in);
         let a = -2.0 * PI * hz / self.fs_in * TAB as f64;
         self.step_n = Cf::new(a.cos() as f32, a.sin() as f32);
         self.rot = Cf::new(1.0, 0.0);
@@ -190,79 +211,58 @@ impl Demod {
                 si += x.im;
             }
             self.dc += (Cf::new(sr / m as f32, si / m as f32) - self.dc) * 0.3;
-            let (dr, di) = (self.dc.re, self.dc.im);
-            let (pr, pi) = (self.rot.re, self.rot.im);
-            let (tr, ti) = (&self.tr, &self.ti);
+            let d = (self.dc.re, self.dc.im);
+            let p = (self.rot.re, self.rot.im);
+            let t = &self.table;
+            // place i by the rotation q times the table's
+            let one =
+                |i: usize, q: (f32, f32)| mixed((chunk[i].re, chunk[i].im), d, q, (t.r[i], t.i[i]));
             let ny;
             let decimated = self.decimate;
             if !decimated {
-                for (i, x) in chunk.iter().enumerate() {
-                    let (xr, xi) = (x.re - dr, x.im - di);
-                    let c = pr * tr[i] - pi * ti[i];
-                    let s = pr * ti[i] + pi * tr[i];
-                    self.wr[P + i] = xr * c - xi * s;
-                    self.wi[P + i] = xr * s + xi * c;
+                for i in 0..m {
+                    (self.wr[i], self.wi[i]) = one(i, p);
                 }
                 ny = m;
             } else {
                 let j0 = self.phase;
-                let (hr, hi) = (0.5 * pr, 0.5 * pi);
-                // sample i by (rr, ri) * step^i
-                let mix = |i: usize, rr: f32, ri: f32| {
-                    let (xr, xi) = (chunk[i].re - dr, chunk[i].im - di);
-                    let c = rr * tr[i] - ri * ti[i];
-                    let s = rr * ti[i] + ri * tr[i];
-                    (xr * c - xi * s, xr * s + xi * c)
-                };
+                let h = (0.5 * p.0, 0.5 * p.1);
                 // (a chunk that starts at an odd place: that sample is the last of the odd places in front)
                 if j0 != 0 {
-                    (self.cr[E - 1], self.ci[E - 1]) = mix(0, hr, hi);
+                    (self.cr[E - 1], self.ci[E - 1]) = one(0, h);
                 }
                 let pairs = (m - j0) / 2;
                 // Four pairs at a time: their 16 floats, transposed, are the even places' I and Q and the odd
-                // places' (vectors of four), and the table split by parity (tune) has their rotations side by side.
-                // Each through the same arithmetic as mix() for one.
+                // places' (vectors of four), with their rotations four at a time from the table split by parity.
                 let flat: &[f32] = as_floats(&chunk[j0..]);
-                // (odd j0: the even places are the table's odd entries, the odd places its even ones from the next on)
-                let (ter, tei, tor, toi) = if j0 == 0 {
-                    (&self.tr_even, &self.ti_even, &self.tr_odd, &self.ti_odd)
-                } else {
-                    (&self.tr_odd, &self.ti_odd, &self.tr_even, &self.ti_even)
-                };
-                let (dr4, di4, pr4, pi4, hr4, hi4) = (
-                    F4::splat(dr),
-                    F4::splat(di),
-                    F4::splat(pr),
-                    F4::splat(pi),
-                    F4::splat(hr),
-                    F4::splat(hi),
-                );
+                let ((ter, tei), (tor, toi)) = (t.every_other(j0), t.every_other(j0 + 1));
+                let four = |v: (f32, f32)| (F4::splat(v.0), F4::splat(v.1));
+                let (d4, p4, h4) = (four(d), four(p), four(h));
                 let fours = pairs / 4;
                 for q in 0..fours {
-                    let p = 4 * q;
-                    let w: &[f32; 16] = flat[4 * p..4 * p + 16].try_into().unwrap();
+                    let e = 4 * q;
+                    let w: &[f32; 16] = flat[4 * e..4 * e + 16].try_into().unwrap();
                     let [xr, xi, zr, zi] = F4::transpose([
                         F4::load(&w[0..]),
                         F4::load(&w[4..]),
                         F4::load(&w[8..]),
                         F4::load(&w[12..]),
                     ]);
-                    let (xr, xi, zr, zi) = (xr - dr4, xi - di4, zr - dr4, zi - di4);
-                    let (ur, ui) = (F4::load(&ter[p..]), F4::load(&tei[p..]));
-                    let (c, s) = (pr4 * ur - pi4 * ui, pr4 * ui + pi4 * ur);
-                    (xr * c - xi * s).store(&mut self.er[E + p..]);
-                    (xr * s + xi * c).store(&mut self.ei[E + p..]);
-                    let (ur, ui) = (F4::load(&tor[p + j0..]), F4::load(&toi[p + j0..]));
-                    let (c, s) = (hr4 * ur - hi4 * ui, hr4 * ui + hi4 * ur);
-                    (zr * c - zi * s).store(&mut self.cr[E + p..]);
-                    (zr * s + zi * c).store(&mut self.ci[E + p..]);
+                    let (er, ei) =
+                        mixed((xr, xi), d4, p4, (F4::load(&ter[e..]), F4::load(&tei[e..])));
+                    er.store(&mut self.er[E + e..]);
+                    ei.store(&mut self.ei[E + e..]);
+                    let (cr, ci) =
+                        mixed((zr, zi), d4, h4, (F4::load(&tor[e..]), F4::load(&toi[e..])));
+                    cr.store(&mut self.cr[E + e..]);
+                    ci.store(&mut self.ci[E + e..]);
                 }
-                for p in 4 * fours..pairs {
-                    (self.er[E + p], self.ei[E + p]) = mix(j0 + 2 * p, pr, pi);
-                    (self.cr[E + p], self.ci[E + p]) = mix(j0 + 2 * p + 1, hr, hi);
+                for e in 4 * fours..pairs {
+                    (self.er[E + e], self.ei[E + e]) = one(j0 + 2 * e, p);
+                    (self.cr[E + e], self.ci[E + e]) = one(j0 + 2 * e + 1, h);
                 }
                 if (m - j0) & 1 != 0 {
-                    (self.er[E + pairs], self.ei[E + pairs]) = mix(m - 1, pr, pi);
+                    (self.er[E + pairs], self.ei[E + pairs]) = one(m - 1, p);
                 }
                 ny = (m - j0).div_ceil(2);
                 let h = &self.h;
@@ -283,7 +283,7 @@ impl Demod {
                             }
                         }
                         for (g, ag) in a.iter().enumerate() {
-                            ag.store(&mut f[P + j + 4 * g..]);
+                            ag.store(&mut f[j + 4 * g..]);
                         }
                     }
                 };
@@ -297,21 +297,20 @@ impl Demod {
             self.rot *= self.step_n;
             if m < TAB {
                 // a short chunk: the next one starts at step^m, not step^TAB
-                self.rot = Cf::new(pr, pi) * Cf::new(self.tr[m], self.ti[m]);
+                self.rot = Cf::new(p.0, p.1) * Cf::new(self.table.r[m], self.table.i[m]);
             }
             self.rot = self.rot / self.rot.abs();
             let (fr, fq) = if decimated {
-                (&mut self.yr, &mut self.yi)
+                (&self.yr[..ny], &self.yi[..ny])
             } else {
-                (&mut self.wr, &mut self.wi)
+                (&self.wr[..ny], &self.wi[..ny])
             };
-            let (yr, yi): (&[f32], &[f32]) = match self.chan.as_mut() {
+            let (yr, yi) = match self.chan.as_mut() {
                 Some(chan) if ny > 0 => {
-                    chan.look(&fr[P..P + ny], &fq[P..P + ny]);
-                    chan.run(fr, fq, ny, &mut self.out_r, &mut self.out_q);
-                    (&self.out_r, &self.out_q)
+                    chan.look(fr, fq);
+                    chan.run(fr, fq)
                 }
-                _ => (&fr[P..P + ny], &fq[P..P + ny]),
+                _ => (fr, fq),
             };
             let d = &mut out[done..done + ny];
             if ny > 0 {
