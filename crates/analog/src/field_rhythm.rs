@@ -241,3 +241,97 @@ impl FieldRhythm {
         Some(due)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const fn at(kind: i32, line: i64) -> FieldStart {
+        FieldStart { kind, line }
+    }
+
+    /// The rhythm on line numbers alone (fpvDROID decoder_tests.cpp, the_rhythm_on_line_numbers): where a field
+    /// begins for the starts found, or for none found. NTSC: an odd field (kind 0) of 262 lines, then an even one
+    /// (kind 1) of 263.
+    #[test]
+    fn the_rhythm_on_line_numbers() {
+        const LINES: i64 = 262;
+        const NONE: FieldStart = at(-1, 0);
+        const ODD: FieldStart = at(0, 100);
+        const EVEN: FieldStart = at(1, 362);
+        const NEXT_ODD: FieldStart = at(0, 625);
+        {
+            let mut r = FieldRhythm::default();
+            assert_eq!(r.overdue(NONE, 5000), None); // no rhythm before the first start
+                                                     // the standard's rhythm is taken as read from the first start found
+            assert_eq!(r.found(NONE, ODD, LINES), Some(ODD));
+            assert_eq!(r.overdue(ODD, EVEN.line + 1), None); // a start may yet be found a line late
+            assert_eq!(r.overdue(ODD, EVEN.line + 2), Some(EVEN)); // none two lines on: the field begins where due
+            assert_eq!(r.found(ODD, EVEN, LINES), Some(EVEN));
+            // a start a line or two off, or on its line as the other kind, is put where it was due
+            assert_eq!(r.found(EVEN, at(0, 626), LINES), Some(NEXT_ODD));
+            assert_eq!(r.found(EVEN, at(0, 627), LINES), Some(NEXT_ODD));
+            assert_eq!(r.found(EVEN, at(1, 625), LINES), Some(NEXT_ODD));
+            assert_eq!(r.found(EVEN, at(0, 624), LINES), Some(NEXT_ODD));
+            assert_eq!(r.found(EVEN, NEXT_ODD, LINES), Some(NEXT_ODD));
+            // far off: passed over. The third in a row is where the field begins, and the standard's rhythm is
+            // forgotten
+            assert_eq!(r.found(EVEN, at(0, 500), LINES), None);
+            assert_eq!(r.found(EVEN, at(0, 501), LINES), None);
+            assert_eq!(r.found(EVEN, at(0, 502), LINES), Some(at(0, 502)));
+            assert_eq!(r.overdue(at(0, 502), 5000), None);
+            // the source's own is learnt once it is seen twice running: here fields that are all alike, 262 lines
+            // each, the first of them found three fields on
+            assert_eq!(r.found(at(0, 502), at(0, 1288), LINES), Some(at(0, 1288)));
+            assert_eq!(r.overdue(at(0, 1288), 5000), None);
+            assert_eq!(r.found(at(0, 1288), at(0, 1550), LINES), Some(at(0, 1550)));
+            assert_eq!(r.overdue(at(0, 1550), 1812 + 2), Some(at(0, 1812)));
+            // ... and the standard's again when it leads from one start found to the next
+            r.forget();
+            assert_eq!(r.found(at(0, 1550), at(1, 1812), LINES), Some(at(1, 1812)));
+            assert_eq!(r.overdue(at(1, 1812), 2075 + 2), Some(at(0, 2075)));
+        }
+        {
+            // a jump in the stream loses the count of lines: nothing is due, and the next start found is taken as
+            // it is
+            let mut r = FieldRhythm::default();
+            assert_eq!(r.found(NONE, ODD, LINES), Some(ODD));
+            r.forget();
+            assert_eq!(r.overdue(ODD, 5000), None);
+            assert_eq!(r.found(ODD, at(1, 437), LINES), Some(at(1, 437)));
+            assert_eq!(r.overdue(at(1, 437), 700 + 2), Some(at(0, 700)));
+        }
+        {
+            // ... and in a faint signal, whose next vertical sync may be many fields off, the fields go on as they
+            // were until one shows: that one is taken as it is, and the rhythm runs on from it
+            let mut r = FieldRhythm::default();
+            assert_eq!(r.found(NONE, ODD, LINES), Some(ODD));
+            r.doubt();
+            assert_eq!(r.overdue(ODD, EVEN.line + 2), Some(EVEN));
+            assert_eq!(
+                r.seen(EVEN, at(0, 600), LINES, Signal::Held),
+                Some(at(0, 600))
+            );
+            assert_eq!(r.overdue(at(0, 600), 862 + 2), Some(at(1, 862)));
+            assert_eq!(r.seen(at(0, 600), at(1, 880), LINES, Signal::Held), None);
+            // (no longer)
+        }
+        // Vertical syncs seen off the rhythm, 15 lines early here and ten fields apart: in a faint signal, which
+        // shows few of them, the second is where the fields begin; in any other it takes three, and each within
+        // eight fields of the one before.
+        for signal in [Signal::Held, Signal::Faint, Signal::Steady] {
+            let mut r = FieldRhythm::default();
+            assert_eq!(r.found(NONE, ODD, LINES), Some(ODD));
+            assert_eq!(r.seen(EVEN, at(0, 610), LINES, signal), None);
+            let second = r.seen(at(1, 2987), at(0, 3235), LINES, signal);
+            assert_eq!(
+                second,
+                if signal != Signal::Steady {
+                    Some(at(0, 3235))
+                } else {
+                    None
+                }
+            );
+        }
+    }
+}

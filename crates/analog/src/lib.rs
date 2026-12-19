@@ -35,6 +35,8 @@ mod pixels;
 mod rings;
 mod sync_levels;
 mod sync_noise;
+#[cfg(test)]
+mod test_noise;
 mod vert_sync;
 mod video;
 pub mod video_std;

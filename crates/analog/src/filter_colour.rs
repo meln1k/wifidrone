@@ -100,3 +100,102 @@ impl FilterColour {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::channel_filter::{channel_filter, ChannelRun, Sync};
+    use crate::video_std::{NTSC, PAL};
+
+    const FS: f64 = 20e6;
+
+    /// How much of a wobble at fsc (Hz) on a carrier at `level` MHz above the tuned one is left through the filter and
+    /// a discriminator, against the same without the filter (mixed as demod() mixes: the filter's middle at 0).
+    fn left_of(f: &mut ChannelRun, centre: f32, level: f64, fsc: f64) -> f64 {
+        const N: usize = 4096;
+        let (mut r, mut q) = (vec![0f32; N + HISTORY], vec![0f32; N + HISTORY]);
+        let w = 2.0 * PI * fsc / FS;
+        let mut ph = 0.0;
+        for i in 0..N {
+            ph += 2.0 * PI * (level - centre as f64 + 0.3 * (w * i as f64).cos()) * 1e6 / FS;
+            r[HISTORY + i] = ph.cos() as f32;
+            q[HISTORY + i] = ph.sin() as f32;
+        }
+        // the wobble's size in what a discriminator makes of N samples (the first 64 left out: the filter fills)
+        let size = |yr: &[f32], yi: &[f32]| {
+            let d: Vec<f64> = (65..N)
+                .map(|i| {
+                    let re = (yr[i] * yr[i - 1] + yi[i] * yi[i - 1]) as f64;
+                    let im = (yi[i] * yr[i - 1] - yr[i] * yi[i - 1]) as f64;
+                    im.atan2(re)
+                })
+                .collect();
+            let mean = d.iter().sum::<f64>() / d.len() as f64;
+            let (mut ar, mut ai) = (0.0, 0.0);
+            for (i, v) in d.iter().enumerate() {
+                ar += (v - mean) * (-w * i as f64).cos();
+                ai += (v - mean) * (-w * i as f64).sin();
+            }
+            ar.hypot(ai)
+        };
+        let plain = size(&r[HISTORY..], &q[HISTORY..]);
+        let (mut yr, mut yi) = (Vec::new(), Vec::new());
+        f.run(&mut r, &mut q, N, &mut yr, &mut yi);
+        size(&yr, &yi) / plain
+    }
+
+    /// What the channel filter takes of a colour, measured on the filter itself: a carrier at one level with a small
+    /// wobble at the subcarrier's rate, through the filter and a discriminator. FilterColour::gain is one over that to
+    /// 3 %, for both standards' subcarriers, a narrow filter and a wide one, at every level from the sync tip to white.
+    /// And what is taken is not the same at every level. With the filter out there is nothing. (fpvDROID
+    /// weak_signal_tests.cpp, the_filter_takes_of_a_colour_by_its_brightness)
+    #[test]
+    fn the_filter_takes_of_a_colour_by_its_brightness() {
+        for std in [&NTSC, &PAL] {
+            for depth in [1.3f32, 2.0] {
+                // a noisy sync brings the filter in: six sync depths wide, its middle 1.75 depths above the tip (0.5)
+                let (mut f, mut steer) = channel_filter(FS, FS, 0.0, false);
+                let tip = 0.5 - 1.75 * depth;
+                let s = Sync {
+                    snr: 15.0,
+                    tip,
+                    blank: tip + depth,
+                    depth_ref: depth,
+                    sign: 1.0,
+                    ..Default::default()
+                };
+                for _ in 0..100 {
+                    steer.steer(&s, 65536.0 / FS);
+                }
+                f.retune();
+                let shape = f.shared().in_use();
+                let mut colour = FilterColour::new(FS);
+                colour.set_std(std);
+                colour.set_filter(shape);
+                let (mut least, mut most, mut worst) = (1e9f64, 0f64, 0f64);
+                for k in 0..=14 {
+                    // tip .. white, 3.5 depths above it
+                    let level = tip + 0.25 * depth * k as f32;
+                    let left = left_of(&mut f, shape.centre, level as f64, std.fsc);
+                    least = least.min(left);
+                    most = most.max(left);
+                    worst = worst.max((left * colour.gain(level) as f64 - 1.0).abs());
+                }
+                eprintln!(
+                    "  {}, filter {:.0} MHz wide at {:+.2} MHz: {least:.2} to {most:.2} of a colour left between tip \
+                     and white, the gain off by {:.1} % at worst",
+                    std.name,
+                    shape.width,
+                    shape.centre,
+                    100.0 * worst
+                );
+                assert!(shape.width == (6.0 * depth).round() && shape.centre == 0.5 && colour.on());
+                assert!(worst < 0.03 && most > 1.1 * least);
+            }
+        }
+        let mut none = FilterColour::new(FS);
+        none.set_std(&NTSC);
+        none.set_filter(Shape::default());
+        assert!(!none.on());
+    }
+}

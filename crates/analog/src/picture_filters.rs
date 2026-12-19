@@ -203,3 +203,83 @@ impl PictureFilters {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::biquad::{Biquad, FourAhead};
+
+    /// With the comb filter the sync path's low-pass goes four samples a step (FourAhead): the same filter in another
+    /// order of arithmetic. Its outputs are the section's own, a sample at a time, to 5 millionths of a MHz at 20 MS/s
+    /// (22 at 40 MS/s), with a state the section's own steps go on from; and through PictureFilters the sync path is
+    /// that low-pass and the middle one of three, the same to the last bit however the samples are cut into pieces
+    /// where a four ends, and as near as that cut anywhere. (fpvDROID decoder_tests.cpp,
+    /// the_sync_path_four_samples_a_step)
+    #[test]
+    fn the_sync_path_four_samples_a_step() {
+        // discriminator output as the sync path has it: a level, a pulse every so often, noise as large as both (MHz)
+        let mut seed = 12345u32;
+        let d: Vec<f32> = (0..200000)
+            .map(|i| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (if i % 1271 < 94 { -3.3f32 } else { -1.2 })
+                    + 5.0 * ((seed >> 8) as f32 / 16777216.0 - 0.5)
+            })
+            .collect();
+        const NEAR: f32 = 2e-5;
+        const NEAR_ANY_RATE: f32 = 1e-4;
+        for fs in [10e6, 20e6, 40e6] {
+            let mut one = Biquad::lowpass(1.0e6, fs, 0.7071);
+            let mut four = one;
+            let mut ahead = FourAhead::default();
+            ahead.design(&one);
+            let y1: Vec<f32> = d.iter().map(|&x| one.run(x)).collect();
+            let mut y4 = vec![0f32; d.len()];
+            // (in pieces of every length from 1 to 511: the samples before a piece's first four and behind its last
+            // go through the section's own steps)
+            let (mut at, mut piece) = (0, 1);
+            while at < d.len() {
+                let n = piece.min(d.len() - at);
+                ahead.run(&mut four, &d[at..at + n], &mut y4[at..at + n], at as u64);
+                at += piece;
+                piece = piece % 511 + 1;
+            }
+            let worst = y1
+                .iter()
+                .zip(&y4)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0f32, f32::max);
+            eprintln!(
+                "  {:.0} MS/s: four samples a step, {worst:.2e} MHz from one at a time at most",
+                fs / 1e6
+            );
+            assert!(worst < if fs == 20e6 { NEAR } else { NEAR_ANY_RATE });
+        }
+        // through the filters, raw: in pieces of 512, of 300 (a four ends where each does) and of 301
+        let sync_of = |piece: usize| {
+            let mut f = PictureFilters::new(20e6, true);
+            let mut r = SampleRings::new();
+            let mut m = vec![0f32; d.len()];
+            for (x, y) in d.chunks(piece).zip(m.chunks_mut(piece)) {
+                f.run(&mut r, x, y, true, true);
+            }
+            m
+        };
+        let (m512, m300, m301) = (sync_of(512), sync_of(300), sync_of(301));
+        assert!(m512 == m300);
+        let mut lp = Biquad::lowpass(1.0e6, 20e6, 0.7071);
+        let (mut a, mut b, mut worst, mut worst301) = (0f32, 0f32, 0f32, 0f32); // the last two of the low-pass
+        for i in 0..d.len() {
+            let y = lp.run(d[i]);
+            let mid = a.min(b).max(a.max(b).min(y));
+            (b, a) = (a, y);
+            worst = worst.max((m512[i] - mid).abs());
+            worst301 = worst301.max((m301[i] - mid).abs());
+        }
+        eprintln!(
+            "  the sync path with the comb filter: {worst:.2e} MHz from a sample at a time at most (pieces of 301: \
+             {worst301:.2e})"
+        );
+        assert!(worst < NEAR && worst301 < NEAR);
+    }
+}

@@ -317,3 +317,127 @@ impl UpsideDown {
         None
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_noise::Noise;
+
+    const TIP: f32 = -2.0;
+    const BLANK: f32 = 0.0;
+    const GREY: f32 = 1.5;
+    const LINE_US: f64 = 63.5556;
+
+    /// Lines made here at any rate: an hsync, a grey picture, noise.
+    fn lines(fs: f64, seconds: f64, sd: f64, seed: u64) -> Vec<f32> {
+        let (us, t) = (fs * 1e-6, LINE_US * fs * 1e-6);
+        let mut d = vec![0f32; (seconds * fs) as usize];
+        let mut nz = Noise(seed);
+        for i in (0..d.len()).step_by(2) {
+            let (n0, n1) = nz.normal2(sd);
+            for k in i..(i + 2).min(d.len()) {
+                let inn = (k as f64) % t;
+                let v = if inn < 4.7 * us {
+                    TIP
+                } else if (9.4 * us..62.0 * us).contains(&inn) {
+                    GREY
+                } else {
+                    BLANK
+                };
+                d[k] = v + (if k == i { n0 } else { n1 }) as f32;
+            }
+        }
+        d
+    }
+
+    /// Acquisition's two ways with a buffer of the sync path (fpvDROID weak_signal_tests.cpp,
+    /// acquisition_by_pulses_and_by_fold).
+    ///  - By its pulses: the score and the line period a scan of one sample at a time gives, at every length of buffer
+    ///    from a whole number of the scan's 64 samples to two more than the next, with a little noise and with enough
+    ///    of it to split pulses and make short ones.
+    ///  - By the fold: in noise as large as the sync is deep, the line period to a part in a hundred thousand and the
+    ///    last hsync in the buffer to a third of a microsecond, at 10, 20, 25 and 40 MS/s.
+    #[test]
+    fn acquisition_by_pulses_and_by_fold() {
+        const FS: f64 = 20e6;
+        for sd in [0.1, 0.42] {
+            let buf = lines(FS, ACQ_S, sd, 77);
+            let (mut scored, mut agreed, mut most) = (0, 0, 0);
+            let whole = (buf.len() - 2) / 64 * 64; // the last whole number of 64 that has two samples behind it
+            for cut in 0..=66 {
+                let cnt = whole + 2 - cut;
+                let b = &buf[..cnt];
+                let ps = score_pulses(b, FS, 1.0);
+                // a sample at a time
+                let (mut edges, mut good) = (Vec::new(), Vec::new());
+                if let Some(lv) = SyncLevels::survey(b, 1.0) {
+                    let thr = 0.5 * (lv.tip + lv.blank);
+                    let (mut lo, mut ls) = (false, 0);
+                    for (i, &v) in b.iter().enumerate() {
+                        if !lo && v < thr {
+                            (lo, ls) = (true, i);
+                        } else if lo && v >= thr {
+                            lo = false;
+                            let w = (i - ls) as f64 / FS * 1e6;
+                            if w > 3.0 && w < 6.5 {
+                                edges.push(ls as f64);
+                            }
+                        }
+                    }
+                    for k in 1..edges.len() {
+                        let iv = (edges[k] - edges[k - 1]) / FS * 1e6;
+                        if iv > 62.5 && iv < 65.0 {
+                            good.push(iv);
+                        }
+                    }
+                    good.sort_by(f64::total_cmp);
+                }
+                most = most.max(edges.len());
+                if edges.len() < 30 {
+                    agreed += ps.is_none() as usize;
+                    continue;
+                }
+                scored += 1;
+                let mid = if good.is_empty() {
+                    0.0
+                } else {
+                    good[good.len() / 2]
+                };
+                agreed += ps.is_some_and(|ps| {
+                    (ps.score - good.len() as f32 / (edges.len() - 1) as f32).abs() < 1e-6
+                        && (ps.t_us - mid).abs() < 1e-9
+                }) as usize;
+            }
+            eprintln!(
+                "  acquisition by pulses, noise {sd:.2}: as a sample at a time in {agreed} of 67 lengths ({scored} \
+                 scored), {most} pulses at most"
+            );
+            assert!(agreed == 67 && scored == 67);
+        }
+        for fs in [10e6, 20e6, 25e6, 40e6] {
+            let (us, t) = (fs * 1e-6, LINE_US * fs * 1e-6);
+            let buf = lines(fs, ACQ_S, 2.0, 5);
+            let got = acquire_by_fold(&buf, fs, 1.0, 0, &NTSC, None).unwrap();
+            let last = t * (buf.len() as f64 / t).floor(); // the last hsync in the buffer
+            eprintln!(
+                "  acquisition by the fold at {:.0} MS/s: {}, {} parts, line {:.5} us ({LINE_US:.5}), the last hsync \
+                 {:+.2} us off, tip {:.2} blank {:.2}",
+                fs / 1e6,
+                got.std.name,
+                got.parts,
+                got.t / us,
+                (got.edge - last) / us,
+                got.tip,
+                got.blank
+            );
+            assert!(
+                std::ptr::eq(got.std, &NTSC) && got.parts >= 7 && (got.t / t - 1.0).abs() < 1e-5
+            );
+            assert!(
+                (got.edge - last).abs() < 0.33 * us
+                    && (got.tip - TIP).abs() < 0.3
+                    && (got.blank - BLANK).abs() < 0.3
+            );
+        }
+    }
+}

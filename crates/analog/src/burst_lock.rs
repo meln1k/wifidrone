@@ -297,3 +297,77 @@ impl BurstLock {
         self.on
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The calm after these sync snrs, NTSC or PAL.
+    fn calm_at(snrs: &[f32], pal: bool) -> Calm {
+        let mut b = BurstLock::new(true);
+        b.set_std(pal);
+        for &snr in snrs {
+            b.sync_snr(snr);
+        }
+        b.calm()
+    }
+
+    /// A moderately noisy signal's colour is still taken line by line, and drawn calm, the more the noisier its sync:
+    /// as it comes while the sync's snr is not known and at 50 and over, three tenths of each line's own down the field
+    /// and 2 cells either side along it at 30 and under, half way there at 40. By the snr of the last ten judgements
+    /// or so: one noisy one does not blur a clean signal's colour. NTSC only. (fpvDROID weak_signal_tests.cpp,
+    /// a_moderately_noisy_signal_has_calm_colour)
+    #[test]
+    fn a_moderately_noisy_signal_has_calm_colour() {
+        let at = |snrs: &[f32]| calm_at(snrs, false);
+        let (unknown, clean, mid, most, under) =
+            (at(&[]), at(&[57.0]), at(&[40.0]), at(&[30.0]), at(&[20.0]));
+        assert!(unknown.share == 0.0 && clean.share == 0.0);
+        assert!((mid.share - 0.65).abs() < 1e-3 && mid.cells == 1);
+        assert!((most.share - 0.3).abs() < 1e-3 && most.cells == 2);
+        assert_eq!(under, most);
+        assert!(at(&[57.0, 30.0]).share == 0.0 && at(&[57.0, 30.0, 30.0, 30.0, 30.0]).share > 0.5);
+        assert_eq!(calm_at(&[30.0], true).share, 0.0);
+    }
+
+    /// Line by line wants the bursts themselves clean too, not only the sync. A sync clean enough for line by line,
+    /// and bursts of 0.25 MHz: with a thirtieth of their power as the colour path's noise over them, line by line; as
+    /// much noise as burst, averaged; 2.5 times the noise, line by line still, having begun so. PAL keeps line by
+    /// line. (fpvDROID weak_signal_tests.cpp, the_colour_goes_by_its_bursts_as_well)
+    #[test]
+    fn the_colour_goes_by_its_bursts_as_well() {
+        let averaged = |noise: f32, pal: bool| {
+            let mut b = BurstLock::new(true);
+            b.set_std(pal);
+            for _ in 0..20 {
+                b.sync_snr(40.0);
+            }
+            for li in 0..200 {
+                b.line(
+                    &Burst {
+                        mean: Cf::new(0.25, 0.0),
+                        noise,
+                    },
+                    li,
+                    1.5,
+                );
+            }
+            b.averaging()
+        };
+        let way = |a: bool| if a { "averaged" } else { "line by line" };
+        let (clean, snowy, between, pal) = (
+            averaged(0.002, false),
+            averaged(0.0625, false),
+            averaged(0.025, false),
+            averaged(0.0625, true),
+        );
+        eprintln!(
+            "  bursts 31 times the noise: {}; as much as the noise: {}; 2.5 times: {}; PAL as much: {}",
+            way(clean),
+            way(snowy),
+            way(between),
+            way(pal)
+        );
+        assert!(!clean && snowy && !between && !pal);
+    }
+}

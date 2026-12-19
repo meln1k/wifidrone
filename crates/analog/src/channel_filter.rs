@@ -439,3 +439,67 @@ impl ChannelRun {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FS: f64 = 20e6;
+    const BLOCK: f64 = 65536.0 / FS;
+
+    pub(crate) fn sync(snr: f32, tip: f32, blank: f32, depth_ref: f32, sign: f32) -> Sync {
+        Sync {
+            acquiring: false,
+            snr,
+            tip,
+            blank,
+            depth_ref,
+            sign,
+            ..Default::default()
+        }
+    }
+
+    /// The channel filter goes by the sync's noise with two measures of "lately": in within a tenth of a second of a
+    /// noisy sync, out only when the sync has been clean for about a second. A sync that is noisy for 0.2 s and clean
+    /// for 0.3 s, over and over, keeps the filter in all through. (fpvDROID weak_signal_tests.cpp,
+    /// the_channel_filter_stays_through_a_wavering_sync)
+    #[test]
+    fn the_channel_filter_stays_through_a_wavering_sync() {
+        let (_, mut f) = channel_filter(FS, FS, 0.0, false);
+        let feed = |f: &mut ChannelSteer, snr: f32, seconds: f64| {
+            let mut t = 0.0;
+            while t < seconds {
+                f.steer(&sync(snr, -2.0, 0.0, 2.0, 1.0), BLOCK);
+                t += BLOCK;
+            }
+        };
+        feed(&mut f, 60.0, 0.5);
+        assert_eq!(f.shared().width(), 0.0);
+        feed(&mut f, 15.0, 0.15);
+        assert!(f.shared().width() > 0.0); // in
+        for _ in 0..8 {
+            feed(&mut f, 15.0, 0.2);
+            feed(&mut f, 60.0, 0.3);
+            assert!(f.shared().width() > 0.0);
+        }
+        feed(&mut f, 60.0, 0.5);
+        assert!(f.shared().width() > 0.0); // not yet
+        feed(&mut f, 60.0, 1.0);
+        assert_eq!(f.shared().width(), 0.0); // out, a second and a half after the sync turned clean for good
+    }
+
+    /// The filter's middle: 1.75 sync depths above the tip for an upright signal, at minus that for one upside down.
+    /// (fpvDROID weak_signal_tests.cpp, a_signal_upside_down_is_the_same_picture)
+    #[test]
+    fn the_middle_of_a_signal_upside_down() {
+        for sign in [1.0, -1.0] {
+            let (mut run, mut steer) = channel_filter(FS, FS, 0.0, false);
+            for _ in 0..100 {
+                steer.steer(&sync(15.0, -1.0, 1.0, 2.0, sign), BLOCK);
+            }
+            run.retune();
+            let s = run.shared().in_use();
+            assert!(s.width == 12.0 && s.centre == sign * 2.5, "{s:?}");
+        }
+    }
+}

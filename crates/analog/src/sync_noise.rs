@@ -167,3 +167,38 @@ impl NoisyLatch {
         self.under_off = 1.0;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Noisy or not goes by how much of the time (fpvDROID weak_signal_tests.cpp, noisy_by_how_much_of_the_time): one
+    /// noisy moment in ten is not noise; noisy most of the time is, after some thirty measurements at a fiftieth each;
+    /// between the two limits it stays what it was; and it is clean again once it has been over the upper one for
+    /// four fifths of the time.
+    #[test]
+    fn noisy_by_how_much_of_the_time() {
+        let mut l = NoisyLatch::new(12.0, 16.0);
+        let update = |l: &mut NoisyLatch, snr: f32| l.update(snr, 0.02, 0.02);
+        for i in 0..300 {
+            update(&mut l, if i % 10 == 0 { 5.0 } else { 30.0 });
+        }
+        assert!(!l.noisy);
+        let mut n = 0;
+        while !l.noisy && n < 1000 {
+            update(&mut l, 5.0);
+            n += 1;
+        }
+        assert!(l.noisy && n > 20 && n < 40, "{n}");
+        for _ in 0..300 {
+            update(&mut l, 14.0);
+        }
+        assert!(l.noisy);
+        n = 0;
+        while l.noisy && n < 1000 {
+            update(&mut l, 30.0);
+            n += 1;
+        }
+        assert!(!l.noisy && n > 60 && n < 100, "{n}");
+    }
+}
