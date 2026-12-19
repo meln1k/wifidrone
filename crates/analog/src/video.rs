@@ -193,6 +193,85 @@ enum StartBy {
     Halves,
 }
 
+/// How many of the last RECENT lines found their hsync.
+struct Recent {
+    found: [bool; RECENT],
+    pos: usize,
+    /// lines counted (RECENT at most), and how many of them found it
+    n: usize,
+    locked: usize,
+}
+
+impl Default for Recent {
+    fn default() -> Self {
+        Recent {
+            found: [false; RECENT],
+            pos: 0,
+            n: 0,
+            locked: 0,
+        }
+    }
+}
+
+impl Recent {
+    fn count(&mut self, locked: bool) {
+        if self.n == RECENT {
+            self.locked -= self.found[self.pos] as usize;
+        } else {
+            self.n += 1;
+        }
+        self.found[self.pos] = locked;
+        self.locked += locked as usize;
+        self.pos = (self.pos + 1) % RECENT;
+    }
+    fn share(&self) -> f32 {
+        if self.n > 0 {
+            self.locked as f32 / self.n as f32
+        } else {
+            0.0
+        }
+    }
+}
+
+/// What the decoder has of a lock, and starts without at every acquisition.
+struct Lock {
+    /// lines since the acquisition, and how many of them found their hsync; the last RECENT of them
+    lines: u64,
+    lines_locked: u64,
+    recent: Recent,
+    /// where the line in hand began (samples; -1: not yet), and how long hsyncs are (0: not known)
+    line_start: f64,
+    hs_len: f64,
+    /// the field being drawn (-1: none), and a field start found, taken up as the next line ends
+    cur_field: i32,
+    pending_start: Option<FieldStart>,
+    /// lines that ended without an hsync, in a row; hsync-like pulses off the grid a line apart, in a row, and the
+    /// last of them (-1: none)
+    miss_run: i32,
+    stray_run: i32,
+    last_stray: f64,
+    /// the sync's snr over the last few lines (0: not known)
+    snr_now: f32,
+}
+
+impl Default for Lock {
+    fn default() -> Self {
+        Lock {
+            lines: 0,
+            lines_locked: 0,
+            recent: Recent::default(),
+            line_start: -1.0,
+            hs_len: 0.0,
+            cur_field: -1,
+            pending_start: None,
+            miss_run: 0,
+            stray_run: 0,
+            last_stray: -1.0,
+            snr_now: 0.0,
+        }
+    }
+}
+
 struct Decoder {
     fs: f64,
     o: DecoderOpts,
@@ -221,11 +300,7 @@ struct Decoder {
     low: bool,
     longrun: bool,
     low_start: u64,
-    hs_len: f64,
     t: f64,
-    line_start: f64,
-    lines: u64,
-    lines_locked: u64,
     acquisitions: u64,
     losses: u64,
     line_idx: i64,
@@ -233,7 +308,6 @@ struct Decoder {
     line_has_longrun: bool,
     line_longrun_start: u64,
     prev_line_vsync: bool,
-    pending_start: Option<FieldStart>,
     rhythm: FieldRhythm,
     fields_coasted: u64,
     starts_put_right: u64,
@@ -243,27 +317,19 @@ struct Decoder {
     acq_missed: u64,
     acq_mean: f32,
     flip: UpsideDown,
-    /// the picture being built, and the field being drawn into it (-1: none)
+    /// the picture being built
     out: FieldPicture,
-    cur_field: i32,
+    lock: Lock,
     field_line0: i64,
     /// the sample after the block in hand, and when its last sample was taken (0: not known)
     blk_end: u64,
     blk_t: f64,
     fields_seen: u64,
-    miss_run: i32,
-    stray_run: i32,
-    last_stray: f64,
     rephases: u64,
-    recent: [u8; RECENT],
-    recent_pos: usize,
-    recent_n: usize,
-    recent_locked: usize,
     sync_ring: SyncRing,
     hold: LineHold,
     vert: VertSync,
     noise: SyncNoise,
-    snr_now: f32,
     depth_ref: f32,
 }
 
@@ -298,11 +364,7 @@ impl Decoder {
             low: false,
             longrun: false,
             low_start: 0,
-            hs_len: 0.0,
             t: 0.0,
-            line_start: -1.0,
-            lines: 0,
-            lines_locked: 0,
             acquisitions: 0,
             losses: 0,
             line_idx: 0,
@@ -310,7 +372,6 @@ impl Decoder {
             line_has_longrun: false,
             line_longrun_start: 0,
             prev_line_vsync: false,
-            pending_start: None,
             rhythm: FieldRhythm::default(),
             fields_coasted: 0,
             starts_put_right: 0,
@@ -321,24 +382,16 @@ impl Decoder {
             acq_mean: 0.0,
             flip: UpsideDown::new(fs),
             out: FieldPicture::new(sink, o.width, o.fields),
-            cur_field: -1,
+            lock: Lock::default(),
             field_line0: 0,
             blk_end: 0,
             blk_t: 0.0,
             fields_seen: 0,
-            miss_run: 0,
-            stray_run: 0,
-            last_stray: -1.0,
             rephases: 0,
-            recent: [0; RECENT],
-            recent_pos: 0,
-            recent_n: 0,
-            recent_locked: 0,
             sync_ring: SyncRing::new(),
             hold: LineHold::new(fs, if o.coast { o.coast_s } else { 0.0 }),
             vert: VertSync::default(),
             noise: SyncNoise::default(),
-            snr_now: 0.0,
             depth_ref: 0.0,
         };
         d.set_std(if o.std_force == 2 { &PAL } else { &NTSC });
@@ -352,18 +405,14 @@ impl Decoder {
             sign: self.levels.sign,
             tip: self.levels.tip,
             blank: self.levels.blank,
-            lines: self.lines,
-            lines_locked: self.lines_locked,
+            lines: self.lock.lines,
+            lines_locked: self.lock.lines_locked,
             fields: self.fields_seen,
             frames: self.out.frames(),
             acquisitions: self.acquisitions,
             losses: self.losses,
             line_us: self.t / self.fs * 1e6,
-            lock_recent: if self.recent_n > 0 {
-                self.recent_locked as f32 / self.recent_n as f32
-            } else {
-                0.0
-            },
+            lock_recent: self.lock.recent.share(),
             std_name: self.std_.name,
             rephases: self.rephases,
             level_jumps: self.levels.jumps,
@@ -489,20 +538,20 @@ impl Decoder {
             && !(self.low && (now - self.low_start) as f64 / self.fs * 1e6 < HS_MAX_US)
         {
             self.r.n = self.n;
-            self.miss_run += 1;
-            self.end_line(self.line_start + self.t, false);
+            self.lock.miss_run += 1;
+            self.end_line(self.lock.line_start + self.t, false);
         }
     }
 
     /// The line in hand has ended, and the next begins at next_start.
     fn end_line(&mut self, next_start: f64, locked: bool) {
-        let ls = self.line_start;
+        let ls = self.lock.line_start;
         self.count_line(locked);
         let mut sync = LineLevels::default();
         if !self.hold.holding() {
             sync = self.levels.look(&self.r, ls);
             if sync.jumped {
-                self.pending_start = None;
+                self.lock.pending_start = None;
             }
         }
         self.render_line(ls, locked, sync.own);
@@ -546,12 +595,12 @@ impl Decoder {
     /// The first sample past which the line is overdue (line_start + 8 % of T), worked out again only when
     /// line_start or T has changed.
     fn overdue_at(&mut self) -> u64 {
-        if !self.od_valid || self.line_start != self.od_ls || self.t != self.od_t {
+        if !self.od_valid || self.lock.line_start != self.od_ls || self.t != self.od_t {
             self.od_valid = true;
-            self.od_ls = self.line_start;
+            self.od_ls = self.lock.line_start;
             self.od_t = self.t;
-            let x = self.line_start + self.t * 1.08;
-            self.od_at = if self.line_start < 0.0 || !(x < 1.8e19) {
+            let x = self.lock.line_start + self.t * 1.08;
+            self.od_at = if self.lock.line_start < 0.0 || !(x < 1.8e19) {
                 u64::MAX
             } else {
                 x.floor() as u64
@@ -618,67 +667,46 @@ impl Decoder {
     }
 
     fn count_line(&mut self, locked: bool) {
-        self.lines += 1;
+        self.lock.lines += 1;
         if locked {
-            self.lines_locked += 1;
+            self.lock.lines_locked += 1;
         }
-        if self.recent_n == RECENT {
-            self.recent_locked -= self.recent[self.recent_pos] as usize;
-        } else {
-            self.recent_n += 1;
-        }
-        self.recent[self.recent_pos] = locked as u8;
-        self.recent_locked += locked as usize;
-        self.recent_pos = (self.recent_pos + 1) % RECENT;
+        self.lock.recent.count(locked);
         self.hold.count(locked);
     }
 
     fn check_lost(&mut self) {
         if self.o.hold {
-            if self.hold.lost(self.t, self.lines) {
+            if self.hold.lost(self.t, self.lock.lines) {
                 self.restart_acquisition();
             }
             return;
         }
-        let window = min(RECENT, 2 * self.std_.field_lines as usize);
-        if self.recent_n < window {
-            return;
-        }
-        if self.recent_locked * 10 < self.recent_n * 4 {
+        let r = &self.lock.recent;
+        if r.n >= min(RECENT, 2 * self.std_.field_lines as usize) && r.locked * 10 < r.n * 4 {
             self.restart_acquisition();
         }
     }
 
     /// The lock is poor: fewer than half of the lines lately found their hsync.
     fn poor(&self) -> bool {
-        self.recent_n >= 256 && 2 * self.recent_locked < self.recent_n
+        self.lock.recent.n >= 256 && 2 * self.lock.recent.locked < self.lock.recent.n
     }
 
+    /// The lock is lost: acquisition begins again, from nothing the lock had.
     fn restart_acquisition(&mut self) {
         self.losses += 1;
         self.acquiring = true;
         self.acq_n = 0;
         self.flip.restart();
-        self.lines = 0;
-        self.lines_locked = 0;
-        self.cur_field = -1;
+        self.lock = Lock::default();
         self.out.forget();
-        self.recent_n = 0;
-        self.recent_locked = 0;
-        self.recent_pos = 0;
-        self.line_start = -1.0;
         self.levels.restart();
-        self.pending_start = None;
         self.rhythm.reset();
-        self.miss_run = 0;
-        self.stray_run = 0;
-        self.last_stray = -1.0;
-        self.hs_len = 0.0;
         self.stream_epoch += 1;
         self.hold.restart();
         self.vert.reset();
         self.noise.restart();
-        self.snr_now = 0.0;
     }
 
     /// Acquisition: polarity, levels and line period from the stretch.
@@ -713,7 +741,7 @@ impl Decoder {
         if best > 0.3 {
             self.levels.acquired(bs, bl.tip, bl.blank);
             self.acquiring = false;
-            self.line_start = -1.0;
+            self.lock.line_start = -1.0;
             self.acquisitions += 1;
             // the transmitter's line period is what it was before, and known far better than from this buffer
             let known = if self.o.hold {
@@ -760,7 +788,7 @@ impl Decoder {
         self.acquiring = false;
         self.acquisitions += 1;
         // sample j of the buffer is sample n - 1 - acq_n + j of the signal
-        self.line_start =
+        self.lock.line_start =
             (self.n - 1 - self.acq_n as u64) as f64 + got.edge - self.hold.reference();
         self.hold.acquired();
     }
@@ -771,13 +799,13 @@ impl Decoder {
 
     /// A line has ended: levels are measured on it, then its burst, and it is drawn.
     fn render_line(&mut self, ls: f64, locked: bool, own: Option<LevelPair>) {
-        if self.cur_field < 0 {
+        if self.lock.cur_field < 0 {
             return;
         }
         let l = LineInfo {
             ls,
             k: self.line_idx - self.field_line0 - self.std_.window.first_line,
-            field: self.cur_field,
+            field: self.lock.cur_field,
             colour: LineColour::default(),
             own,
         };
@@ -802,7 +830,7 @@ impl Decoder {
             blank: lv.blank,
             cdel: self.filt.cdel(),
         };
-        let row = self.out.row(self.cur_field, l.k as usize);
+        let row = self.out.row(self.lock.cur_field, l.k as usize);
         self.drawer.draw(row, &self.r, &l, &p, &self.filter_colour);
         self.row_drawn(l.k);
     }
@@ -823,7 +851,7 @@ impl Decoder {
         }
         let above = l.k - self.sep.lag() as i64;
         if self.in_picture(above) {
-            let row = self.out.row(self.cur_field, above as usize);
+            let row = self.out.row(self.lock.cur_field, above as usize);
             if self.sep.draw(row, &self.filter_colour) {
                 self.row_drawn(above);
             }
@@ -867,14 +895,14 @@ impl Decoder {
             0.0
         };
         self.out
-            .row_drawn(self.cur_field, k as usize, t, self.pic.smooth_lines);
+            .row_drawn(self.lock.cur_field, k as usize, t, self.pic.smooth_lines);
     }
 
     /// The line in hand is closed, and the next begins at next_start. moved: its sync was at other levels.
     fn close_line(&mut self, next_start: f64, moved: bool) {
         let vs = self.line_low as f64 > 0.5 * self.t;
         if self.o.hold {
-            if self.hold.coasting() && self.rhythm.knows(self.cur_field) {
+            if self.hold.coasting() && self.rhythm.knows(self.lock.cur_field) {
                 self.vert.reset();
             } else {
                 let s = SyncSamples {
@@ -887,7 +915,7 @@ impl Decoder {
                 };
                 let found = self.vert.line(
                     &s,
-                    self.line_start,
+                    self.lock.line_start,
                     self.t,
                     self.fs,
                     self.levels.sign,
@@ -901,23 +929,23 @@ impl Decoder {
             }
         }
         if self.hold.holding() {
-            self.pending_start = None;
+            self.lock.pending_start = None;
         } else if !moved {
-            if let Some(p) = self.pending_start.take() {
+            if let Some(p) = self.lock.pending_start.take() {
                 self.found_start(p, StartBy::Run);
             } else if vs && !self.prev_line_vsync && self.line_has_longrun {
                 // field start: phase of the broad-pulse start inside this line
-                let mut ph = (self.line_longrun_start as f64 - self.line_start) / self.t;
+                let mut ph = (self.line_longrun_start as f64 - self.lock.line_start) / self.t;
                 ph -= (ph + 0.25).floor();
-                self.pending_start = Some(FieldStart {
+                self.lock.pending_start = Some(FieldStart {
                     kind: if ph.abs() < 0.25 { 0 } else { 1 },
                     line: self.line_idx,
                 });
             }
         }
-        if self.pending_start.is_none() {
+        if self.lock.pending_start.is_none() {
             let in_hand = FieldStart {
-                kind: self.cur_field,
+                kind: self.lock.cur_field,
                 line: self.field_line0,
             };
             let wait = if self.hold.holding() {
@@ -939,7 +967,7 @@ impl Decoder {
         self.line_idx += 1;
         self.line_low = 0;
         self.line_has_longrun = false;
-        self.line_start = next_start;
+        self.lock.line_start = next_start;
         self.refresh_switches();
     }
 
@@ -960,7 +988,7 @@ impl Decoder {
     /// A field start has been found: the field begins there, or where the rhythm says, or not at all.
     fn found_start(&mut self, s: FieldStart, by: StartBy) {
         let in_hand = FieldStart {
-            kind: self.cur_field,
+            kind: self.lock.cur_field,
             line: self.field_line0,
         };
         let fl = self.std_.field_lines;
@@ -999,7 +1027,10 @@ impl Decoder {
             ring: &self.sync_ring,
             n: self.n,
         };
-        if self.noise.line(&s, self.line_start, self.fs, self.std_.fsc) {
+        if self
+            .noise
+            .line(&s, self.lock.line_start, self.fs, self.std_.fsc)
+        {
             let depth = self.levels.blank - self.levels.tip;
             if self.noise.round() {
                 let snr = self.noise.snr(depth, SyncNoise::LINES);
@@ -1007,9 +1038,9 @@ impl Decoder {
                     self.burst.sync_snr(snr);
                     self.sep.sync_snr(snr);
                 }
-                self.snr_now = self.noise.snr(depth, SyncNoise::EVERY);
+                self.lock.snr_now = self.noise.snr(depth, SyncNoise::EVERY);
             }
-            if self.hold.clean() && self.lines >= 128 && depth > 0.2 {
+            if self.hold.clean() && self.lock.lines >= 128 && depth > 0.2 {
                 self.depth_ref += (if self.depth_ref > 0.0 {
                     1.0 / 16.0
                 } else {
@@ -1018,10 +1049,10 @@ impl Decoder {
             }
         }
         let line = Line {
-            start: self.line_start,
+            start: self.lock.line_start,
             next,
             idx: self.line_idx,
-            lines: self.lines,
+            lines: self.lock.lines,
             broad,
             t: self.t,
             sign: self.levels.sign,
@@ -1029,7 +1060,7 @@ impl Decoder {
                 tip: self.levels.tip,
                 blank: self.levels.blank,
             },
-            snr: self.snr_now,
+            snr: self.lock.snr_now,
         };
         let v = self.hold.line(&s, &line);
         self.t = v.t;
@@ -1048,32 +1079,32 @@ impl Decoder {
     /// A field begins, at line s.line: the one before it is done.
     fn start_field(&mut self, s: FieldStart) {
         self.out.next_field(
-            self.cur_field,
+            self.lock.cur_field,
             s.kind,
             self.pic.smooth_lines,
             self.pic.strips,
         );
-        self.cur_field = s.kind;
+        self.lock.cur_field = s.kind;
         self.field_line0 = s.line;
         self.fields_seen += 1;
     }
 
     fn in_a_run(&self, edge: f64) -> bool {
-        self.stray_run >= 2
-            && self.last_stray >= 0.0
-            && (edge - self.last_stray - self.t).abs() < 0.03 * self.t
+        self.lock.stray_run >= 2
+            && self.lock.last_stray >= 0.0
+            && (edge - self.lock.last_stray - self.t).abs() < 0.03 * self.t
     }
 
     /// An hsync-width pulse has ended: it began at edge and was len samples long.
     fn on_hsync(&mut self, edge: f64, len: f64) {
-        if self.line_start < 0.0 {
-            self.line_start = edge;
+        if self.lock.line_start < 0.0 {
+            self.lock.line_start = edge;
             return;
         }
-        let pred = self.line_start + self.t;
+        let pred = self.lock.line_start + self.t;
         // where the hsync began: by its start, or by its end less how long hsyncs are, whichever is nearer
-        let by_end = edge + len - self.hs_len;
-        let odd = self.hs_len > 0.0 && (len - self.hs_len).abs() > 0.1e-6 * self.fs;
+        let by_end = edge + len - self.lock.hs_len;
+        let odd = self.lock.hs_len > 0.0 && (len - self.lock.hs_len).abs() > 0.1e-6 * self.fs;
         let at = if odd && (by_end - pred).abs() < (edge - pred).abs() {
             by_end
         } else {
@@ -1091,27 +1122,29 @@ impl Decoder {
         if (at - pred).abs() <= window {
             let mut ns = pred;
             if !held {
-                self.hs_len = if self.hs_len > 0.0 {
-                    self.hs_len + clamp(len - self.hs_len, -1.0, 1.0) * (1.0 / 16.0)
+                self.lock.hs_len = if self.lock.hs_len > 0.0 {
+                    self.lock.hs_len + clamp(len - self.lock.hs_len, -1.0, 1.0) * (1.0 / 16.0)
                 } else {
                     len
                 };
                 ns = 0.6 * at + 0.4 * pred;
-                self.t = 0.995 * self.t + 0.005 * (ns - self.line_start);
+                self.t = 0.995 * self.t + 0.005 * (ns - self.lock.line_start);
             }
-            self.miss_run = 0;
-            self.stray_run = 0;
+            self.lock.miss_run = 0;
+            self.lock.stray_run = 0;
             self.end_line(ns, true);
             return;
         }
         // an hsync-width pulse off the grid: noise, an equalising pulse, or the picture has jumped
-        if self.last_stray >= 0.0 && (edge - self.last_stray - self.t).abs() < 0.03 * self.t {
-            self.stray_run += 1;
+        if self.lock.last_stray >= 0.0
+            && (edge - self.lock.last_stray - self.t).abs() < 0.03 * self.t
+        {
+            self.lock.stray_run += 1;
         } else {
-            self.stray_run = 1;
+            self.lock.stray_run = 1;
         }
-        self.last_stray = edge;
-        if self.stray_run >= 6 && self.miss_run >= 4 {
+        self.lock.last_stray = edge;
+        if self.lock.stray_run >= 6 && self.lock.miss_run >= 4 {
             self.rephases += 1;
             self.stream_epoch += 1;
             if self.faint() {
@@ -1119,11 +1152,11 @@ impl Decoder {
             } else {
                 self.rhythm.forget();
             }
-            self.line_start = edge;
+            self.lock.line_start = edge;
             self.line_low = 0;
             self.line_has_longrun = false;
-            self.stray_run = 0;
-            self.miss_run = 0;
+            self.lock.stray_run = 0;
+            self.lock.miss_run = 0;
             self.hold.jumped();
             self.vert.reset();
         }
