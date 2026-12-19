@@ -31,7 +31,16 @@ pub struct Verdict {
     pub next: f64,
     pub t: f64,
     pub levels: Option<LevelPair>,
-    pub rephased: bool,
+    /// the grid was put where the fold of the whole line has the hsync
+    pub rephased: Option<FoldRephase>,
+}
+
+/// The line grid moved by the fold of the whole line: by so many samples; whether the fold had what it took for an
+/// hsync at the grid (which was none), or nothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FoldRephase {
+    pub by: f64,
+    pub had_one: bool,
 }
 
 /// What a pulse of an hsync's length is to the grid now.
@@ -229,6 +238,11 @@ impl LineHold {
         !self.weak && self.found64() >= CLEAN
     }
     /// Nothing has shown the grid to be right for as long as the lock had lasted (between HOLD_S and coast_s): lost.
+    /// For how long nothing has shown the grid to be right (seconds), at line period t.
+    pub fn unsure_s(&self, t: f64) -> f64 {
+        self.unsure as f64 * t / self.fs
+    }
+
     pub fn lost(&self, t: f64, lines: u64) -> bool {
         let lasted = (lines as f64 - self.unsure as f64) * t;
         self.unsure as f64 * t
@@ -270,7 +284,7 @@ impl LineHold {
             next: l.next,
             t: l.t,
             levels: None,
-            rephased: false,
+            rephased: None,
         };
         let found = self.found & 1 != 0;
         if found && !self.weak && self.found64() >= SURE {
@@ -347,7 +361,10 @@ impl LineHold {
                         self.wide_n = 0;
                         self.unseen = 0;
                         self.wide_line = 0;
-                        v.rephased = true;
+                        v.rephased = Some(FoldRephase {
+                            by: off,
+                            had_one: seen.is_some(),
+                        });
                         v.next = l.next + off;
                         return v;
                     }

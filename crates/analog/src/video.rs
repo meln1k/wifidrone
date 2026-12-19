@@ -5,16 +5,16 @@
 //!
 //! `FrontEnd` = `Demod` (IQ to discriminator output; its own thread in the app) + `Decode` (the decoder).
 
-use crate::acquire::{acquire_by_fold, score_pulses, FoldLock, UpsideDown, ACQ_S};
+use crate::acquire::{acquire_by_fold, score_pulses, FoldLock, UpsideDown, ACQ_PARTS, ACQ_S};
 use crate::burst_lock::{Burst, BurstLock, LineColour};
 use crate::channel_filter::{channel_filter, ChannelSteer, Shape, Shared, Sync};
-use crate::cmath::{clamp, min};
+use crate::cmath::{clamp, min, remainder};
 use crate::demod::Demod;
 use crate::field_picture::FieldPicture;
 use crate::field_rhythm::{FieldRhythm, FieldStart, Signal};
 use crate::filter_colour::FilterColour;
 use crate::line_draw::{DrawParams, LineDrawer, LineInfo};
-use crate::line_hold::{Line, LineHold, Pulses};
+use crate::line_hold::{FoldRephase, Line, LineHold, Pulses};
 use crate::line_separator::{LineSeparator, Place};
 use crate::picture_filters::PictureFilters;
 use crate::rings::{SampleRings, SyncRing, SyncSamples};
@@ -23,6 +23,8 @@ use crate::sync_noise::SyncNoise;
 use crate::vert_sync::VertSync;
 use crate::video_std::{VideoStd, NTSC, PAL};
 use dsp::Cf;
+use std::collections::VecDeque;
+use std::fmt;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use std::sync::Arc;
 
@@ -182,6 +184,83 @@ impl PictureSwitch {
 }
 
 pub const STRIP_ROWS: usize = 32;
+
+/// What the decoder tells of itself, as fpvDROID logs it: a lock found or lost, the line grid moved. Shown, it is the
+/// C++'s log line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Event {
+    /// acquired by its pulses: the sync at the low end of the band (or the high), the levels (MHz), the line period
+    /// and the standard by it, and the share of the pulses a line apart
+    Acquired {
+        low_end: bool,
+        tip: f32,
+        blank: f32,
+        line_us: f64,
+        std: &'static str,
+        score: f32,
+    },
+    /// acquired by the fold of the lines, in `parts` of the stretch's ACQ_PARTS
+    AcquiredByFold {
+        parts: i32,
+        tip: f32,
+        blank: f32,
+        line_us: f64,
+        std: &'static str,
+    },
+    /// lost: nothing has shown the line grid right for so long, the fold holding it or not
+    LostUnsure { seconds: f64, held: bool },
+    /// lost (without the hold): so few of the recent lines found their hsync
+    LostRecent { locked: usize, of: usize },
+    /// lost: the signal is plainly the other way up from how it was acquired (its pulses' scores both ways)
+    LostUpsideDown { other: f32, own: f32 },
+    /// the line grid moved by `us` at a line of the field (-1: none in hand), after so many lines without an hsync
+    Rephased { us: f64, line: i64, missed: i32 },
+    /// ... or by the fold of the whole line, which had something at the grid that was no hsync, or nothing
+    RephasedByFold { us: f64, line: i64, had_one: bool },
+}
+
+impl fmt::Display for Event {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match *self {
+            Event::Acquired { low_end, tip, blank, line_us, std, score } => write!(
+                f,
+                "video: acquired, sync {} end, tip {tip:.2} blank {blank:.2} MHz, line {line_us:.3} us -> {std}, \
+                 score {score:.2}",
+                if low_end { "low" } else { "high" }
+            ),
+            Event::AcquiredByFold { parts, tip, blank, line_us, std } => write!(
+                f,
+                "video: acquired by the fold of the lines ({parts} of {ACQ_PARTS} parts), tip {tip:.2} blank \
+                 {blank:.2} MHz, line {line_us:.4} us -> {std}"
+            ),
+            Event::LostUnsure { seconds, held } => write!(
+                f,
+                "video: lost lock (nothing has shown the line grid right for {seconds:.1} s, {}), re-acquiring",
+                if held { "held by the fold" } else { "not held" }
+            ),
+            Event::LostRecent { locked, of } => write!(f, "video: lost lock ({locked}/{of} recent lines), re-acquiring"),
+            Event::LostUpsideDown { other, own } => write!(
+                f,
+                "video: lost lock (upside down: the signal scores {other:.2} the other way up, {own:.2} the way it was \
+                 acquired), re-acquiring"
+            ),
+            Event::Rephased { us, line, missed } => write!(
+                f,
+                "video: re-phased the line grid by {us:+.2} us at line {line} of the field, after {missed} lines \
+                 without an hsync"
+            ),
+            Event::RephasedByFold { us, line, had_one } => write!(
+                f,
+                "video: re-phased the line grid by {us:+.2} us at line {line} of the field, by the fold of the lines \
+                 ({})",
+                if had_one { "what it had at the grid was no hsync" } else { "no hsync at the grid" }
+            ),
+        }
+    }
+}
+
+/// Events not taken yet are kept up to so many, the oldest dropped.
+const EVENTS_KEPT: usize = 64;
 
 const PIECE: usize = PictureFilters::PIECE;
 const HS_MIN_US: f64 = 3.0;
@@ -368,6 +447,7 @@ struct Decoder {
     out: FieldPicture,
     lock: Lock,
     low: LowRuns,
+    events: VecDeque<Event>,
     overdue: Overdue,
     field_line0: i64,
     /// the sample after the block in hand, and when its last sample was taken (0: not known)
@@ -421,6 +501,7 @@ impl Decoder {
             flip: UpsideDown::new(fs),
             out: FieldPicture::new(sink, o.width, o.fields),
             lock: Lock::default(),
+            events: VecDeque::new(),
             low: LowRuns::default(),
             overdue: Overdue::default(),
             field_line0: 0,
@@ -517,7 +598,11 @@ impl Decoder {
             }
             if !self.o.force_invert {
                 let poor = self.poor();
-                if self.flip.feed(&mb[..pn], poor, self.levels.sign).is_some() {
+                if let Some(s) = self.flip.feed(&mb[..pn], poor, self.levels.sign) {
+                    self.tell(Event::LostUpsideDown {
+                        other: s.other,
+                        own: s.own,
+                    });
                     self.restart_acquisition();
                 }
             }
@@ -700,12 +785,15 @@ impl Decoder {
     fn check_lost(&mut self) {
         if self.o.hold {
             if self.hold.lost(self.t, self.lock.lines) {
+                let (seconds, held) = (self.hold.unsure_s(self.t), self.hold.holding());
+                self.tell(Event::LostUnsure { seconds, held });
                 self.restart_acquisition();
             }
             return;
         }
-        let r = &self.lock.recent;
-        if r.n >= min(RECENT, 2 * self.std_.field_lines as usize) && r.locked * 10 < r.n * 4 {
+        let (locked, of) = (self.lock.recent.locked, self.lock.recent.n);
+        if of >= min(RECENT, 2 * self.std_.field_lines as usize) && locked * 10 < of * 4 {
+            self.tell(Event::LostRecent { locked, of });
             self.restart_acquisition();
         }
     }
@@ -713,6 +801,22 @@ impl Decoder {
     /// The lock is poor: fewer than half of the lines lately found their hsync.
     fn poor(&self) -> bool {
         self.lock.recent.n >= 256 && 2 * self.lock.recent.locked < self.lock.recent.n
+    }
+
+    fn tell(&mut self, e: Event) {
+        if self.events.len() == EVENTS_KEPT {
+            self.events.pop_front();
+        }
+        self.events.push_back(e);
+    }
+
+    /// The line in hand's number in its field (-1: no field in hand).
+    fn line_in_field(&self) -> i64 {
+        if self.lock.cur_field < 0 {
+            -1
+        } else {
+            self.line_idx - self.field_line0
+        }
     }
 
     /// The lock is lost: acquisition begins again, from nothing the lock had.
@@ -775,6 +879,15 @@ impl Decoder {
                 Some(k) if (self.t - k).abs() < 0.25 => self.t = k,
                 _ => self.hold.forget_period(),
             }
+            let (low_end, line_us, std) = (bs > 0.0, self.t / self.fs * 1e6, self.std_.name);
+            self.tell(Event::Acquired {
+                low_end,
+                tip: bl.tip,
+                blank: bl.blank,
+                line_us,
+                std,
+                score: best,
+            });
         }
         if self.acquiring && self.o.hold {
             if let Some(got) = acquire_by_fold(
@@ -813,6 +926,13 @@ impl Decoder {
         self.lock.line_start =
             (self.n - 1 - self.acq_n as u64) as f64 + got.edge - self.hold.reference();
         self.hold.acquired();
+        self.tell(Event::AcquiredByFold {
+            parts: got.parts,
+            tip: self.levels.tip,
+            blank: self.levels.blank,
+            line_us: self.t / self.fs * 1e6,
+            std: self.std_.name,
+        });
     }
 
     fn in_picture(&self, k: i64) -> bool {
@@ -1091,7 +1211,9 @@ impl Decoder {
         if let Some(lv) = v.levels {
             self.levels.set(lv.tip, lv.blank);
         }
-        if v.rephased {
+        if let Some(FoldRephase { by, had_one }) = v.rephased {
+            let (us, line) = (by / self.fs * 1e6, self.line_in_field());
+            self.tell(Event::RephasedByFold { us, line, had_one });
             self.rephases += 1;
             self.stream_epoch += 1;
             self.rhythm.doubt();
@@ -1169,6 +1291,9 @@ impl Decoder {
         }
         self.lock.last_stray = edge;
         if self.lock.stray_run >= 6 && self.lock.miss_run >= 4 {
+            let us = remainder(edge - self.lock.line_start, self.t) / self.fs * 1e6;
+            let (line, missed) = (self.line_in_field(), self.lock.miss_run);
+            self.tell(Event::Rephased { us, line, missed });
             self.rephases += 1;
             self.stream_epoch += 1;
             if self.faint() {
@@ -1204,6 +1329,10 @@ impl Decode {
         if let Some(chan) = &mut self.chan {
             chan.steer(&self.dec.sync(), d.len() as f64 / self.fs);
         }
+    }
+    /// What the decoder has told of itself since this was last asked (EVENTS_KEPT of it at most), oldest first.
+    pub fn events(&mut self) -> impl Iterator<Item = Event> + '_ {
+        self.dec.events.drain(..)
     }
     pub fn stats(&self) -> DecoderStats {
         let mut s = self.dec.stats();
