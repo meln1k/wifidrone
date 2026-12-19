@@ -9,8 +9,8 @@ use crate::acquire::{acquire_by_fold, score_pulses, FoldLock, UpsideDown, ACQ_S}
 use crate::burst_lock::{Burst, BurstLock, LineColour};
 use crate::channel_filter::{channel_filter, ChannelSteer, Shape, Shared, Sync};
 use crate::cmath::{clamp, min, Cf};
-use crate::deinterlace::{double_lines, weave, Deinterlacer};
 use crate::demod::Demod;
+use crate::field_picture::FieldPicture;
 use crate::field_rhythm::{FieldRhythm, FieldStart, Signal};
 use crate::filter_colour::FilterColour;
 use crate::line_draw::{DrawParams, LineDrawer, LineInfo};
@@ -60,10 +60,6 @@ pub type FrameSink = Box<dyn FnMut(&Frame) + Send>;
 pub fn as_bytes(v: &[u32]) -> &[u8] {
     // SAFETY: u8 has no alignment and every bit pattern; the slice covers exactly the words' bytes.
     unsafe { std::slice::from_raw_parts(v.as_ptr().cast(), std::mem::size_of_val(v)) }
-}
-fn as_bytes_mut(v: &mut [u32]) -> &mut [u8] {
-    // SAFETY: as as_bytes; any bytes written make valid words.
-    unsafe { std::slice::from_raw_parts_mut(v.as_mut_ptr().cast(), std::mem::size_of_val(v)) }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -199,7 +195,6 @@ enum StartBy {
 
 struct Decoder {
     fs: f64,
-    sink: FrameSink,
     o: DecoderOpts,
     picture: Arc<PictureSwitch>,
     pic: PictureOpts,
@@ -248,22 +243,13 @@ struct Decoder {
     acq_missed: u64,
     acq_mean: f32,
     flip: UpsideDown,
-    field_a: Vec<u32>,
-    field_b: Vec<u32>,
-    frame: Vec<u32>,
-    deint: Deinterlacer,
-    have_a: bool,
-    have_b: bool,
+    /// the picture being built, and the field being drawn into it (-1: none)
+    out: FieldPicture,
     cur_field: i32,
     field_line0: i64,
-    field_strips: bool,
-    part_y: usize,
-    /// when the samples each of the field's rows was drawn from were taken (LineTimes)
-    row_t: Vec<f64>,
     /// the sample after the block in hand, and when its last sample was taken (0: not known)
     blk_end: u64,
     blk_t: f64,
-    frames_out: u64,
     fields_seen: u64,
     miss_run: i32,
     stray_run: i32,
@@ -286,7 +272,6 @@ impl Decoder {
         let filt = PictureFilters::new(fs, o.colour);
         let mut d = Decoder {
             fs,
-            sink,
             o,
             picture,
             pic: PictureOpts::default(),
@@ -335,20 +320,11 @@ impl Decoder {
             acq_missed: 0,
             acq_mean: 0.0,
             flip: UpsideDown::new(fs),
-            field_a: Vec::new(),
-            field_b: Vec::new(),
-            frame: Vec::new(),
-            deint: Deinterlacer::default(),
-            have_a: false,
-            have_b: false,
+            out: FieldPicture::new(sink, o.width, o.fields),
             cur_field: -1,
             field_line0: 0,
-            field_strips: false,
-            part_y: 0,
-            row_t: Vec::new(),
             blk_end: 0,
             blk_t: 0.0,
-            frames_out: 0,
             fields_seen: 0,
             miss_run: 0,
             stray_run: 0,
@@ -379,7 +355,7 @@ impl Decoder {
             lines: self.lines,
             lines_locked: self.lines_locked,
             fields: self.fields_seen,
-            frames: self.frames_out,
+            frames: self.out.frames(),
             acquisitions: self.acquisitions,
             losses: self.losses,
             line_us: self.t / self.fs * 1e6,
@@ -621,11 +597,7 @@ impl Decoder {
         self.rhythm.reset();
         self.t = s.t_us * 1e-6 * self.fs;
         self.hold.set_std(self.t);
-        self.field_a = vec![0; self.o.width * s.window.lines];
-        self.field_b = self.field_a.clone();
-        self.frame = vec![0; self.o.width * s.window.frame_lines()];
-        self.row_t = vec![0.0; s.window.lines];
-        self.part_y = 0;
+        self.out.set_std(&s.window);
         self.filters_change(|d| d.filt.set_std(s));
         self.sep.set_std(s);
         self.stream_epoch += 1;
@@ -690,9 +662,7 @@ impl Decoder {
         self.lines = 0;
         self.lines_locked = 0;
         self.cur_field = -1;
-        self.field_strips = false;
-        self.have_a = false;
-        self.have_b = false;
+        self.out.forget();
         self.recent_n = 0;
         self.recent_locked = 0;
         self.recent_pos = 0;
@@ -832,20 +802,8 @@ impl Decoder {
             blank: lv.blank,
             cdel: self.filt.cdel(),
         };
-        let w = self.o.width;
-        let k = l.k as usize;
-        let f = if self.cur_field == 0 {
-            &mut self.field_a
-        } else {
-            &mut self.field_b
-        };
-        self.drawer.draw(
-            &mut f[k * w..(k + 1) * w],
-            &self.r,
-            &l,
-            &p,
-            &self.filter_colour,
-        );
+        let row = self.out.row(self.cur_field, l.k as usize);
+        self.drawer.draw(row, &self.r, &l, &p, &self.filter_colour);
         self.row_drawn(l.k);
     }
 
@@ -865,17 +823,8 @@ impl Decoder {
         }
         let above = l.k - self.sep.lag() as i64;
         if self.in_picture(above) {
-            let w = self.o.width;
-            let k = above as usize;
-            let f = if self.cur_field == 0 {
-                &mut self.field_a
-            } else {
-                &mut self.field_b
-            };
-            if self
-                .sep
-                .draw(&mut f[k * w..(k + 1) * w], &self.filter_colour)
-            {
+            let row = self.out.row(self.cur_field, above as usize);
+            if self.sep.draw(row, &self.filter_colour) {
                 self.row_drawn(above);
             }
         }
@@ -909,80 +858,16 @@ impl Decoder {
         })
     }
 
-    /// Row k of the field has been drawn: with strips, the frame lines now final go out a strip at a time.
+    /// Row k of the field has been drawn: the newest sample it was drawn from is the newest taken, that far before
+    /// the end of the block in hand.
     fn row_drawn(&mut self, k: i64) {
-        // the newest sample it was drawn from is the newest taken: that far before the end of the block in hand
-        self.row_t[k as usize] = if self.blk_t > 0.0 {
+        let t = if self.blk_t > 0.0 {
             self.blk_t - (self.blk_end - self.n) as f64 / self.fs
         } else {
             0.0
         };
-        if !self.field_strips {
-            return;
-        }
-        let y1 = if self.pic.smooth_lines && self.cur_field == 1 {
-            2 * k + 1
-        } else {
-            2 * k + 2
-        } as usize;
-        if y1 >= self.part_y + 2 * STRIP_ROWS {
-            self.put_part(y1);
-        }
-    }
-
-    /// Frame lines [part_y, y1) of the field being drawn into the frame, and the frame to the sink.
-    fn put_part(&mut self, y1: usize) {
-        let (w, a) = (self.o.width, self.std_.window.lines);
-        let y1 = min(y1, self.std_.window.frame_lines());
-        if y1 <= self.part_y {
-            return;
-        }
-        let upper = self.cur_field == 1;
-        let f = as_bytes(if upper { &self.field_b } else { &self.field_a });
-        let out = as_bytes_mut(&mut self.frame);
-        if self.pic.smooth_lines {
-            self.deint.smooth(f, upper, w, a, out, self.part_y, y1);
-        } else {
-            double_lines(f, w, a, out, self.part_y, y1);
-        }
-        let y0 = self.part_y;
-        self.part_y = y1;
-        let times = self.times_of(y0, y1);
-        self.emit_frame(y0, y1, times);
-    }
-
-    /// When the field rows in frame lines [y0, y1) were taken
-    fn times_of(&self, y0: usize, y1: usize) -> LineTimes {
-        let mut t = LineTimes::default();
-        let rows = &self.row_t[y0 / 2..=min((y1 - 1) / 2, self.std_.window.lines - 1)];
-        if let Some(&f) = rows.iter().find(|&&r| r > 0.0) {
-            t.t_first = f;
-        }
-        if let Some(&l) = rows.iter().rev().find(|&&r| r > 0.0) {
-            t.t_last = l;
-        }
-        t
-    }
-
-    fn begin_field(&mut self) {
-        self.field_strips = self.o.fields && self.pic.strips;
-        self.part_y = 0;
-        self.row_t.fill(0.0);
-    }
-
-    fn emit_frame(&mut self, y0: usize, y1: usize, times: LineTimes) {
-        let h = self.std_.window.frame_lines();
-        if y1 >= h {
-            self.frames_out += 1;
-        }
-        (self.sink)(&Frame {
-            data: &self.frame,
-            width: self.o.width,
-            height: h,
-            y0,
-            y1,
-            times,
-        });
+        self.out
+            .row_drawn(self.cur_field, k as usize, t, self.pic.smooth_lines);
     }
 
     /// The line in hand is closed, and the next begins at next_start. moved: its sync was at other levels.
@@ -1162,35 +1047,15 @@ impl Decoder {
 
     /// A field begins, at line s.line: the one before it is done.
     fn start_field(&mut self, s: FieldStart) {
-        if self.cur_field == 0 {
-            self.have_a = true;
-        }
-        if self.cur_field == 1 {
-            self.have_b = true;
-        }
-        if self.o.fields && self.cur_field >= 0 {
-            self.put_part(self.std_.window.frame_lines());
-        }
-        if !self.o.fields && self.have_a && self.have_b {
-            let (w, a) = (self.o.width, self.std_.window.lines);
-            weave(
-                as_bytes(&self.field_a),
-                as_bytes(&self.field_b),
-                w,
-                a,
-                as_bytes_mut(&mut self.frame),
-            );
-            self.emit_frame(0, self.std_.window.frame_lines(), LineTimes::default());
-            self.have_a = false;
-            self.have_b = false;
-        }
+        self.out.next_field(
+            self.cur_field,
+            s.kind,
+            self.pic.smooth_lines,
+            self.pic.strips,
+        );
         self.cur_field = s.kind;
         self.field_line0 = s.line;
         self.fields_seen += 1;
-        if s.kind == 0 {
-            self.have_b = false;
-        }
-        self.begin_field();
     }
 
     fn in_a_run(&self, edge: f64) -> bool {

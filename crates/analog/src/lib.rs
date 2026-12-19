@@ -24,6 +24,7 @@ pub mod cmath;
 mod deinterlace;
 mod demod;
 mod f4;
+mod field_picture;
 mod field_rhythm;
 mod filter_colour;
 mod fold;
