@@ -272,6 +272,63 @@ impl Default for Lock {
     }
 }
 
+/// The runs of samples under the sync threshold: the one in hand, and what the line in hand has had of them.
+#[derive(Default)]
+struct LowRuns {
+    /// a run is in hand, since `start`; it has lasted 0.3 of a line (a broad pulse's, not an hsync's)
+    on: bool,
+    start: u64,
+    long: bool,
+    /// the line's samples under the threshold, and where its first long run began
+    line_samples: u64,
+    line_long_start: Option<u64>,
+    /// the line before had a vertical sync's worth of them
+    prev_vsync: bool,
+}
+
+impl LowRuns {
+    /// The line in hand has ended; vs: it had a vertical sync's worth.
+    fn next_line(&mut self, vs: bool) {
+        self.prev_vsync = vs;
+        self.forget_line();
+    }
+    fn forget_line(&mut self) {
+        self.line_samples = 0;
+        self.line_long_start = None;
+    }
+}
+
+/// The first sample past which the line in hand is overdue (8 % of a line late), worked out again only when its
+/// start or the line period has changed.
+struct Overdue {
+    of: Option<(f64, f64)>,
+    at: u64,
+}
+
+impl Default for Overdue {
+    fn default() -> Self {
+        Overdue {
+            of: None,
+            at: u64::MAX,
+        }
+    }
+}
+
+impl Overdue {
+    fn at(&mut self, line_start: f64, t: f64) -> u64 {
+        if self.of != Some((line_start, t)) {
+            self.of = Some((line_start, t));
+            let x = line_start + t * 1.08;
+            self.at = if line_start < 0.0 || !(x < 1.8e19) {
+                u64::MAX
+            } else {
+                x.floor() as u64
+            };
+        }
+        self.at
+    }
+}
+
 struct Decoder {
     fs: f64,
     o: DecoderOpts,
@@ -283,10 +340,6 @@ struct Decoder {
     piece: [f32; PIECE],
     piece_n0: u64,
     piece_rings: bool,
-    od_valid: bool,
-    od_ls: f64,
-    od_t: f64,
-    od_at: u64,
     r: SampleRings,
     filter_colour: FilterColour,
     drawer: LineDrawer,
@@ -297,17 +350,10 @@ struct Decoder {
     filt: PictureFilters,
     snap: PictureFilters,
     snap_at: u64,
-    low: bool,
-    longrun: bool,
-    low_start: u64,
     t: f64,
     acquisitions: u64,
     losses: u64,
     line_idx: i64,
-    line_low: u64,
-    line_has_longrun: bool,
-    line_longrun_start: u64,
-    prev_line_vsync: bool,
     rhythm: FieldRhythm,
     fields_coasted: u64,
     starts_put_right: u64,
@@ -320,6 +366,8 @@ struct Decoder {
     /// the picture being built
     out: FieldPicture,
     lock: Lock,
+    low: LowRuns,
+    overdue: Overdue,
     field_line0: i64,
     /// the sample after the block in hand, and when its last sample was taken (0: not known)
     blk_end: u64,
@@ -347,10 +395,6 @@ impl Decoder {
             piece: [0.0; PIECE],
             piece_n0: 0,
             piece_rings: true,
-            od_valid: false,
-            od_ls: 0.0,
-            od_t: 0.0,
-            od_at: u64::MAX,
             r: SampleRings::new(),
             filter_colour: FilterColour::new(fs),
             drawer: LineDrawer::new(o.width, fs),
@@ -361,17 +405,10 @@ impl Decoder {
             filt,
             snap: filt,
             snap_at: 0,
-            low: false,
-            longrun: false,
-            low_start: 0,
             t: 0.0,
             acquisitions: 0,
             losses: 0,
             line_idx: 0,
-            line_low: 0,
-            line_has_longrun: false,
-            line_longrun_start: 0,
-            prev_line_vsync: false,
             rhythm: FieldRhythm::default(),
             fields_coasted: 0,
             starts_put_right: 0,
@@ -383,6 +420,8 @@ impl Decoder {
             flip: UpsideDown::new(fs),
             out: FieldPicture::new(sink, o.width, o.fields),
             lock: Lock::default(),
+            low: LowRuns::default(),
+            overdue: Overdue::default(),
             field_line0: 0,
             blk_end: 0,
             blk_t: 0.0,
@@ -511,31 +550,30 @@ impl Decoder {
         }
         let w = self.levels.sign * m;
         let thr = self.levels.thr;
-        if !self.low && w < thr {
-            self.low = true;
-            self.low_start = now;
-            self.longrun = false;
-        } else if self.low {
-            if !self.longrun && (now - self.low_start) as f64 > 0.3 * self.t {
-                self.longrun = true;
-                if !self.line_has_longrun {
-                    self.line_has_longrun = true;
-                    self.line_longrun_start = self.low_start;
-                }
+        let low = &mut self.low;
+        if !low.on && w < thr {
+            (low.on, low.start, low.long) = (true, now, false);
+        } else if low.on {
+            if !low.long && (now - low.start) as f64 > 0.3 * self.t {
+                low.long = true;
+                low.line_long_start.get_or_insert(low.start);
             }
             if w >= thr {
-                self.low = false;
-                let wid = (now - self.low_start) as f64 / self.fs * 1e6;
+                low.on = false;
+                let (start, len) = (low.start, now - low.start);
+                let wid = len as f64 / self.fs * 1e6;
                 if wid > HS_MIN_US && wid < HS_MAX_US {
                     self.r.n = self.n;
-                    self.on_hsync(self.low_start as f64, (now - self.low_start) as f64);
+                    self.on_hsync(start as f64, len as f64);
                 }
             }
-            self.line_low += 1;
+            // (after the hsync: a line it ended counts this sample as its next one's)
+            self.low.line_samples += 1;
         }
         // freewheel: line overdue by > 8 % with no edge (a pulse low now that may yet be an hsync counts as one)
-        if now > self.overdue_at()
-            && !(self.low && (now - self.low_start) as f64 / self.fs * 1e6 < HS_MAX_US)
+        let overdue = self.overdue.at(self.lock.line_start, self.t);
+        if now > overdue
+            && !(self.low.on && (now - self.low.start) as f64 / self.fs * 1e6 < HS_MAX_US)
         {
             self.r.n = self.n;
             self.lock.miss_run += 1;
@@ -561,10 +599,10 @@ impl Decoder {
 
     /// How many of the next samples track() would do nothing with: passed over, n moved on past them.
     fn quiet_run(&mut self, m: &[f32]) -> usize {
-        if self.acquiring || !self.levels.settled() || self.low {
+        if self.acquiring || !self.levels.settled() || self.low.on {
             return 0;
         }
-        let od = self.overdue_at();
+        let od = self.overdue.at(self.lock.line_start, self.t);
         if od < self.n {
             return 0;
         }
@@ -590,23 +628,6 @@ impl Decoder {
         self.acq_n += j;
         self.n += j as u64;
         j
-    }
-
-    /// The first sample past which the line is overdue (line_start + 8 % of T), worked out again only when
-    /// line_start or T has changed.
-    fn overdue_at(&mut self) -> u64 {
-        if !self.od_valid || self.lock.line_start != self.od_ls || self.t != self.od_t {
-            self.od_valid = true;
-            self.od_ls = self.lock.line_start;
-            self.od_t = self.t;
-            let x = self.lock.line_start + self.t * 1.08;
-            self.od_at = if self.lock.line_start < 0.0 || !(x < 1.8e19) {
-                u64::MAX
-            } else {
-                x.floor() as u64
-            };
-        }
-        self.od_at
     }
 
     /// A change to the filters takes effect at the sample in hand: they are taken back to n from their snapshot,
@@ -900,7 +921,7 @@ impl Decoder {
 
     /// The line in hand is closed, and the next begins at next_start. moved: its sync was at other levels.
     fn close_line(&mut self, next_start: f64, moved: bool) {
-        let vs = self.line_low as f64 > 0.5 * self.t;
+        let vs = self.low.line_samples as f64 > 0.5 * self.t;
         if self.o.hold {
             if self.hold.coasting() && self.rhythm.knows(self.lock.cur_field) {
                 self.vert.reset();
@@ -933,9 +954,13 @@ impl Decoder {
         } else if !moved {
             if let Some(p) = self.lock.pending_start.take() {
                 self.found_start(p, StartBy::Run);
-            } else if vs && !self.prev_line_vsync && self.line_has_longrun {
+            } else if let Some(broad) = self
+                .low
+                .line_long_start
+                .filter(|_| vs && !self.low.prev_vsync)
+            {
                 // field start: phase of the broad-pulse start inside this line
-                let mut ph = (self.line_longrun_start as f64 - self.lock.line_start) / self.t;
+                let mut ph = (broad as f64 - self.lock.line_start) / self.t;
                 ph -= (ph + 0.25).floor();
                 self.lock.pending_start = Some(FieldStart {
                     kind: if ph.abs() < 0.25 { 0 } else { 1 },
@@ -963,10 +988,8 @@ impl Decoder {
             let broad = vs || self.vert.broad();
             next_start = self.held_line(next_start, broad);
         }
-        self.prev_line_vsync = vs;
+        self.low.next_line(vs);
         self.line_idx += 1;
-        self.line_low = 0;
-        self.line_has_longrun = false;
         self.lock.line_start = next_start;
         self.refresh_switches();
     }
@@ -1153,8 +1176,7 @@ impl Decoder {
                 self.rhythm.forget();
             }
             self.lock.line_start = edge;
-            self.line_low = 0;
-            self.line_has_longrun = false;
+            self.low.forget_line();
             self.lock.stray_run = 0;
             self.lock.miss_run = 0;
             self.hold.jumped();
