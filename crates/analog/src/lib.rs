@@ -44,7 +44,7 @@ pub mod video_std;
 pub use demod::Demod;
 pub use dsp::Cf;
 pub use video::{
-    as_bytes, Decode, DecoderOpts, DecoderStats, Event, Frame, FrameSink, FrontEnd, LineTimes,
-    PictureOpts, PictureSwitch, STRIP_ROWS,
+    Decode, DecoderOpts, DecoderStats, Event, Frame, FrameSink, FrontEnd, LineTimes, PictureOpts,
+    PictureSwitch, STRIP_ROWS,
 };
 pub use video_std::{VideoStd, NTSC, PAL};

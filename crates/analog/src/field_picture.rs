@@ -4,7 +4,7 @@
 
 use crate::cmath::min;
 use crate::deinterlace::{double_lines, weave, Deinterlacer};
-use crate::video::{as_bytes, Frame, FrameSink, LineTimes, STRIP_ROWS};
+use crate::video::{Frame, FrameSink, LineTimes, STRIP_ROWS};
 use crate::video_std::PictureWindow;
 
 pub struct FieldPicture {
@@ -168,8 +168,13 @@ impl FieldPicture {
     }
 }
 
+/// RGBX words as their bytes.
+pub(crate) fn as_bytes(v: &[u32]) -> &[u8] {
+    // SAFETY: u8 has no alignment and every bit pattern; the slice covers exactly the words' bytes.
+    unsafe { std::slice::from_raw_parts(v.as_ptr().cast(), std::mem::size_of_val(v)) }
+}
+
 fn as_bytes_mut(v: &mut [u32]) -> &mut [u8] {
-    // SAFETY: u8 has no alignment and every bit pattern; the slice covers exactly the words' bytes, and any bytes
-    // written make valid words.
+    // SAFETY: as as_bytes; any bytes written make valid words.
     unsafe { std::slice::from_raw_parts_mut(v.as_mut_ptr().cast(), std::mem::size_of_val(v)) }
 }

@@ -172,10 +172,6 @@ impl Demod {
     pub fn fs_out(&self) -> f64 {
         self.fs_out
     }
-    /// The carrier offset from the stream centre (Hz) brought to 0.
-    pub fn shift(&self) -> f64 {
-        self.shift
-    }
 
     /// The mixer brings hz to 0.
     fn tune(&mut self, hz: f64) {

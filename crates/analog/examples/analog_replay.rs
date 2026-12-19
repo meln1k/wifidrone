@@ -7,7 +7,7 @@
 //!
 //! --dump: the discriminator's output to stdout instead (f32), for comparing the front end with the C++'s.
 //! --frames: every frame to stdout as RGBX (720 x 484 NTSC, 720 x 576 PAL); the status to stderr once a second.
-use analog::{as_bytes, Cf, DecoderOpts, FrontEnd, PictureOpts};
+use analog::{Cf, DecoderOpts, FrontEnd, PictureOpts};
 use std::io::{Read, Seek, SeekFrom, Write};
 
 fn main() {
@@ -58,7 +58,7 @@ fn main() {
     let mut out = std::io::BufWriter::new(std::io::stdout());
     let sink = Box::new(move |fr: &analog::Frame| {
         if frames {
-            out.write_all(as_bytes(fr.data)).unwrap();
+            out.write_all(fr.bytes()).unwrap();
         }
     });
     let mut fe = FrontEnd::new(fs, offset, sink, o, p);

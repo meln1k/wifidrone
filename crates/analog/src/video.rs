@@ -10,7 +10,7 @@ use crate::burst_lock::{Burst, BurstLock, LineColour};
 use crate::channel_filter::{channel_filter, ChannelSteer, Shape, Shared, Sync};
 use crate::cmath::{clamp, min, remainder};
 use crate::demod::Demod;
-use crate::field_picture::FieldPicture;
+use crate::field_picture::{as_bytes, FieldPicture};
 use crate::field_rhythm::{FieldRhythm, FieldStart, Signal};
 use crate::filter_colour::FilterColour;
 use crate::line_draw::{DrawParams, LineDrawer, LineInfo};
@@ -58,12 +58,6 @@ impl Frame<'_> {
 }
 
 pub type FrameSink = Box<dyn FnMut(&Frame) + Send>;
-
-/// RGBX words as their bytes.
-pub fn as_bytes(v: &[u32]) -> &[u8] {
-    // SAFETY: u8 has no alignment and every bit pattern; the slice covers exactly the words' bytes.
-    unsafe { std::slice::from_raw_parts(v.as_ptr().cast(), std::mem::size_of_val(v)) }
-}
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DecoderStats {
@@ -1350,7 +1344,7 @@ fn add_filter(s: &mut DecoderStats, sh: &Shared) {
 }
 
 /// IQ (at fs_in) -> DC removal -> NCO -> [halfband /2 at 40 MS/s] -> [channel filter, while the sync is noisy] ->
-/// FM discriminator -> decoder. One thread; or split() for two.
+/// FM discriminator -> decoder. One thread (feed); or demod and decode, each in a thread of its own.
 pub struct FrontEnd {
     pub demod: Demod,
     pub decode: Decode,
@@ -1384,9 +1378,6 @@ impl FrontEnd {
     pub fn picture(&self) -> Arc<PictureSwitch> {
         self.picture.clone()
     }
-    pub fn fs_demod(&self) -> f64 {
-        self.demod.fs_out()
-    }
     /// demod + decode; t_end as decode()'s
     pub fn feed(&mut self, x: &[Cf], t_end: f64) {
         let mut d = std::mem::take(&mut self.dbuf);
@@ -1396,9 +1387,5 @@ impl FrontEnd {
     }
     pub fn stats(&self) -> DecoderStats {
         self.decode.stats()
-    }
-    /// The two halves, for two threads.
-    pub fn split(self) -> (Demod, Decode) {
-        (self.demod, self.decode)
     }
 }
