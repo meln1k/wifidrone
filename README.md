@@ -1,17 +1,24 @@
 # hdzrx
 
-Watch an HDZero FPV video feed on a Linux computer with a cheap USB Wi-Fi adapter used as a software radio.
+A 5.8 GHz FPV video receiver for Linux, written in Rust. A cheap USB Wi-Fi adapter serves as the software radio. hdzrx
+decodes both digital HDZero and analog (FM NTSC and PAL) video.
 
-hdzrx is a Rust port of the HDZero receiver that [kepyur](https://github.com/gilankpam/kepyur) had until v0.1.0 and
-that [fpvDROID](https://github.com/Auburn/fpvDROID) maintains. The adapter's RTL8812BU chip streams 40 MS/s of raw
-samples through [wifi-sdr](https://github.com/gilankpam/wifi-sdr) and [devourer](https://github.com/snokvist/devourer)
-(C/C++, built by Nix); everything after that is Rust.
+| | HDZero | Analog |
+|---|---|---|
+| Decoder | `crates/hdz`, byte-identical to fpvDROID's C++ in every mode | `crates/analog`, byte-identical to fpvDROID's C++ in every mode, on clean and weak signals |
+| Modes | 720p60, 960×720p60, 540p90 and its crop, 1080p30, narrow-band 540p60 | NTSC and PAL, found by itself; colour, sync flywheel, line hold for weak signals |
+| Live in the app | `hdzrx watch`, `scan`, `replay` | not yet: decode recordings with the `analog_replay` example |
+
+Both decoders are Rust ports of [fpvDROID](https://github.com/Auburn/fpvDROID)'s C++. Its HDZero receiver started in
+[kepyur](https://github.com/gilankpam/kepyur), which had it until v0.1.0. The adapter's RTL8812BU chip streams 40 MS/s
+of raw samples through [wifi-sdr](https://github.com/gilankpam/wifi-sdr) and
+[devourer](https://github.com/snokvist/devourer) (C/C++, built by Nix). Everything after that is Rust.
 
 ## What you need
 
 - An RTL8812BU adapter: TP-Link Archer T4U v3 (`2357:0115`), T3U (`2357:012d`), T3U Plus (`2357:0138`), or one with
   Realtek's own ID (`0bda:b812`).
-- **A USB 3 port.** HDZero needs 160 MB/s; at USB 2 the adapter tops out near 5 MS/s. hdzrx switches a cold-plugged
+- **A USB 3 port.** 40 MS/s is 160 MB/s; at USB 2 the adapter tops out near 5 MS/s. hdzrx switches a cold-plugged
   adapter to USB 3 itself.
 - Nix with flakes, on x86_64-linux or aarch64-linux.
 - Two or more reasonably fast cores: the decoder runs on four to five threads.
@@ -33,6 +40,8 @@ Other distributions: copy `udev/70-hdzrx.rules` to `/etc/udev/rules.d/`, blackli
 
 ## Use
 
+### HDZero
+
 ```sh
 nix run . -- channels                 # HDZero's channels
 nix run . -- scan                     # which channels have an HDZero VTX on them
@@ -53,8 +62,21 @@ Options for `watch` and `replay`:
   `ffplay -f rawvideo -pixel_format rgb0 -video_size 960x720 -framerate 60 -i -`. With `--no-window` this is a
   headless receiver.
 
-The decoder takes every mode the C++ decoder takes: 720p60, 960×720p60, 540p90 and its crop, 1080p30, and 540p60 in
-the narrow band, which it finds by itself.
+The decoder finds the mode by itself, the narrow band's 540p60 included.
+
+### Analog
+
+The analog decoder runs on recordings for now; `hdzrx watch` does not tune analog channels yet. Record the channel
+with `hdzrx watch CH --record NAME` (or with fpvDROID, kepyur or wifi-sdr), then decode it, giving the analog
+carrier's offset from the recording's centre in Hz:
+
+```sh
+nix develop -c cargo run --release -p analog --example analog_replay -- NAME.cs16 --offset 0 --frames |
+  ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -framerate 60 -i -
+```
+
+The frames are 720×484 for NTSC and 720×576 for PAL, one per field. The decoder detects the standard; `--ntsc` or
+`--pal` forces it. Its status line and events (lock, loss, standard) go to stderr.
 
 ## Development
 
