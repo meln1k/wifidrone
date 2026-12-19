@@ -90,12 +90,12 @@ fn main() {
             fe.demod.demod(&x[..n], &mut d);
             let b: Vec<u8> = d.iter().flat_map(|v| v.to_le_bytes()).collect();
             std::io::stdout().write_all(&b).unwrap();
-            fe.decode.decode(&d);
+            fe.decode.decode(&d, 0.0);
         } else {
             let ta = std::time::Instant::now();
             fe.demod.demod(&x[..n], &mut dbuf);
             let tb = std::time::Instant::now();
-            fe.decode.decode(&dbuf);
+            fe.decode.decode(&dbuf, 0.0);
             t_demod += (tb - ta).as_secs_f64();
             t_decode += tb.elapsed().as_secs_f64();
         }

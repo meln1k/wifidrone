@@ -42,7 +42,7 @@ pub mod video_std;
 pub use cmath::Cf;
 pub use demod::Demod;
 pub use video::{
-    as_bytes, Decode, DecoderOpts, DecoderStats, Frame, FrameSink, FrontEnd, PictureOpts,
-    PictureSwitch, STRIP_ROWS,
+    as_bytes, Decode, DecoderOpts, DecoderStats, Frame, FrameSink, FrontEnd, LineTimes,
+    PictureOpts, PictureSwitch, STRIP_ROWS,
 };
 pub use video_std::{VideoStd, NTSC, PAL};

@@ -25,6 +25,14 @@ use crate::video_std::{VideoStd, NTSC, PAL};
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use std::sync::Arc;
 
+/// When the samples a frame's new lines were drawn from were taken: of the first and the last of them drawn (the
+/// clock decode() is given; 0: not known).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LineTimes {
+    pub t_first: f64,
+    pub t_last: f64,
+}
+
 /// The picture, RGBX words (bytes R, G, B, 0xff), with its lines [y0, y1) new since the frame before. Normally every
 /// frame is a finished picture with all of its lines new; with strips a field goes out as several frames.
 pub struct Frame<'a> {
@@ -33,6 +41,7 @@ pub struct Frame<'a> {
     pub height: usize,
     pub y0: usize,
     pub y1: usize,
+    pub times: LineTimes,
 }
 
 impl Frame<'_> {
@@ -249,6 +258,11 @@ struct Decoder {
     field_line0: i64,
     field_strips: bool,
     part_y: usize,
+    /// when the samples each of the field's rows was drawn from were taken (LineTimes)
+    row_t: Vec<f64>,
+    /// the sample after the block in hand, and when its last sample was taken (0: not known)
+    blk_end: u64,
+    blk_t: f64,
     frames_out: u64,
     fields_seen: u64,
     miss_run: i32,
@@ -331,6 +345,9 @@ impl Decoder {
             field_line0: 0,
             field_strips: false,
             part_y: 0,
+            row_t: Vec::new(),
+            blk_end: 0,
+            blk_t: 0.0,
             frames_out: 0,
             fields_seen: 0,
             miss_run: 0,
@@ -410,8 +427,11 @@ impl Decoder {
     }
 
     /// A block of discriminator output, MHz, a piece at a time: first the filters over the whole piece into the
-    /// rings (and the sync path), then the pulse tracking a sample at a time.
-    fn push_block(&mut self, d: &[f32]) {
+    /// rings (and the sync path), then the pulse tracking a sample at a time. t_end: when its last sample was taken
+    /// (0: not known).
+    fn push_block(&mut self, d: &[f32], t_end: f64) {
+        self.blk_end = self.n + d.len() as u64;
+        self.blk_t = t_end;
         let mut mb = [0f32; PIECE];
         for piece in d.chunks(PIECE) {
             let pn = piece.len();
@@ -604,6 +624,7 @@ impl Decoder {
         self.field_a = vec![0; self.o.width * s.window.lines];
         self.field_b = self.field_a.clone();
         self.frame = vec![0; self.o.width * s.window.frame_lines()];
+        self.row_t = vec![0.0; s.window.lines];
         self.part_y = 0;
         self.filters_change(|d| d.filt.set_std(s));
         self.sep.set_std(s);
@@ -890,6 +911,12 @@ impl Decoder {
 
     /// Row k of the field has been drawn: with strips, the frame lines now final go out a strip at a time.
     fn row_drawn(&mut self, k: i64) {
+        // the newest sample it was drawn from is the newest taken: that far before the end of the block in hand
+        self.row_t[k as usize] = if self.blk_t > 0.0 {
+            self.blk_t - (self.blk_end - self.n) as f64 / self.fs
+        } else {
+            0.0
+        };
         if !self.field_strips {
             return;
         }
@@ -920,15 +947,30 @@ impl Decoder {
         }
         let y0 = self.part_y;
         self.part_y = y1;
-        self.emit_frame(y0, y1);
+        let times = self.times_of(y0, y1);
+        self.emit_frame(y0, y1, times);
+    }
+
+    /// When the field rows in frame lines [y0, y1) were taken
+    fn times_of(&self, y0: usize, y1: usize) -> LineTimes {
+        let mut t = LineTimes::default();
+        let rows = &self.row_t[y0 / 2..=min((y1 - 1) / 2, self.std_.window.lines - 1)];
+        if let Some(&f) = rows.iter().find(|&&r| r > 0.0) {
+            t.t_first = f;
+        }
+        if let Some(&l) = rows.iter().rev().find(|&&r| r > 0.0) {
+            t.t_last = l;
+        }
+        t
     }
 
     fn begin_field(&mut self) {
         self.field_strips = self.o.fields && self.pic.strips;
         self.part_y = 0;
+        self.row_t.fill(0.0);
     }
 
-    fn emit_frame(&mut self, y0: usize, y1: usize) {
+    fn emit_frame(&mut self, y0: usize, y1: usize, times: LineTimes) {
         let h = self.std_.window.frame_lines();
         if y1 >= h {
             self.frames_out += 1;
@@ -939,6 +981,7 @@ impl Decoder {
             height: h,
             y0,
             y1,
+            times,
         });
     }
 
@@ -1137,7 +1180,7 @@ impl Decoder {
                 a,
                 as_bytes_mut(&mut self.frame),
             );
-            self.emit_frame(0, self.std_.window.frame_lines());
+            self.emit_frame(0, self.std_.window.frame_lines(), LineTimes::default());
             self.have_a = false;
             self.have_b = false;
         }
@@ -1230,12 +1273,13 @@ pub struct Decode {
 }
 
 impl Decode {
-    /// t: the block of discriminator output demod() gave.
-    pub fn decode(&mut self, d: &[f32]) {
+    /// d: the block of discriminator output demod() gave; t_end: when the adapter took its last sample (steady
+    /// clock, s; 0: not known), for the frames' LineTimes.
+    pub fn decode(&mut self, d: &[f32], t_end: f64) {
         if let Some(chan) = &self.chan {
             self.dec.filtered_by(chan.shared().in_use());
         }
-        self.dec.push_block(d);
+        self.dec.push_block(d, t_end);
         if let Some(chan) = &mut self.chan {
             chan.steer(&self.dec.sync(), d.len() as f64 / self.fs);
         }
@@ -1293,11 +1337,11 @@ impl FrontEnd {
     pub fn fs_demod(&self) -> f64 {
         self.demod.fs_out()
     }
-    /// demod + decode
-    pub fn feed(&mut self, x: &[Cf]) {
+    /// demod + decode; t_end as decode()'s
+    pub fn feed(&mut self, x: &[Cf], t_end: f64) {
         let mut d = std::mem::take(&mut self.dbuf);
         self.demod.demod(x, &mut d);
-        self.decode.decode(&d);
+        self.decode.decode(&d, t_end);
         self.dbuf = d;
     }
     pub fn stats(&self) -> DecoderStats {
